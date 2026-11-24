@@ -1,9 +1,7 @@
 name: CI
 
+# Never runs by itself (the six-machine matrix is costly): start it from Actions > CI > Run workflow, e.g. before tagging a release.
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
 
 concurrency:
@@ -20,9 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # A push or pull request tests on Linux only. Windows and macOS minutes cost 2x and 10x, so the full
-        # set runs when started by hand (Actions > CI > Run workflow): do that before tagging a release.
-        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["windows-latest","macos-latest","ubuntu-latest"]' || '["ubuntu-latest"]') }}
+        os: [windows-latest, macos-latest, ubuntu-latest]
         node: [22, 24]
     steps:
       - uses: actions/checkout@v5
