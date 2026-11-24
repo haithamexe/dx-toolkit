@@ -20,7 +20,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
+        # A push or pull request tests on Linux only. Windows and macOS minutes cost 2x and 10x, so the full
+        # set runs when started by hand (Actions > CI > Run workflow): do that before tagging a release.
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["windows-latest","macos-latest","ubuntu-latest"]' || '["ubuntu-latest"]') }}
         node: [22, 24]
     steps:
       - uses: actions/checkout@v5
