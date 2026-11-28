@@ -201,7 +201,8 @@ function shimScript(shim: string): string | undefined {
     const text = fs.readFileSync(shim, "utf8");
     const m = /"%dp0%\\([^"\r\n]+?\.(?:js|mjs|cjs))"/i.exec(text) ?? /"%~dp0\\([^"\r\n]+?\.(?:js|mjs|cjs))"/i.exec(text);
     if (!m) return undefined;
-    const script = path.join(path.dirname(shim), m[1]);
+    // The shim writes Windows separators; on another system (a test run, say) they are turned into that system's own.
+    const script = path.join(path.dirname(shim), m[1].replace(/[\\/]/g, path.sep));
     return fs.existsSync(script) ? script : undefined;
   } catch {
     return undefined;
