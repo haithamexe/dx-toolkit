@@ -118,7 +118,6 @@ test("the proof says what was tested on the branch, from dx's own records", asyn
   git("checkout", "-q", "-b", "fix-cart");
   write("src/components/Cart.tsx", "export const Cart = () => 'cart';\n");
   git("commit", "-qam", "Fix the cart total");
-  const sha = git("rev-parse", "HEAD").trim();
   write("src/components/Cart.tsx", "export const Cart = () => 'cart!';\n");
   const now = Date.now();
   const events: Ev[] = [
@@ -128,12 +127,12 @@ test("the proof says what was tested on the branch, from dx's own records", asyn
     ev(now + 5_000, "error", { text: "TypeError: total is undefined", level: "error", from: "browser" }),
   ];
   const runs = [
-    { at: new Date(now - 30_000).toISOString(), tool: "test", ok: true, detail: "shop-website: 12 passed, 0 failed", project: "shop-website" },
-    { at: new Date(now - 20_000).toISOString(), tool: "gremlins", ok: true, detail: "shop-website: No problems in 40 actions (#4812)", project: "shop-website" },
-    { at: new Date(now - 10_000).toISOString(), tool: "test", ok: true, detail: "other-app: 1 passed, 0 failed", project: "other-app" },
+    { at: new Date(now - 30_000).toISOString(), tool: "assay.test", ok: true, detail: "shop-website: 12 passed, 0 failed", project: "shop-website" },
+    { at: new Date(now - 20_000).toISOString(), tool: "assay.gremlins", ok: true, detail: "shop-website: no problems", project: "shop-website" },
+    { at: new Date(now - 15_000).toISOString(), tool: "assay.look", ok: false, detail: "shop-website: 2 findings", project: "shop-website" },
+    { at: new Date(now - 10_000).toISOString(), tool: "assay.test", ok: true, detail: "other-app: 1 passed, 0 failed", project: "other-app" },
   ];
-  const visual = [{ commit: sha, at: new Date(now).toISOString(), subject: "Fix the cart total", captures: [{ name: "cart@desktop", path: "/cart", viewport: "desktop" as const, width: 1280, height: 800, changed: true, ratio: 0.04, label: "the Checkout button", slower: "largest paint 200 ms → 900 ms", a11yNew: [{ rule: "alt", text: "Image without alt text: logo.png" }] }] }];
-  const p = await prProof({ name: "shop-website", dir }, { events, runs, visual: visual as never, now });
+  const p = await prProof({ name: "shop-website", dir }, { events, runs, now });
   assert.equal(p.branch, "fix-cart");
   assert.equal(p.base, "main");
   assert.deepEqual(p.commits.map((c) => c.subject), ["Fix the cart total"]);
@@ -144,11 +143,10 @@ test("the proof says what was tested on the branch, from dx's own records", asyn
   assert.equal(p.errors.length, 1);
   assert.equal(p.errors[0].count, 2);
   assert.equal(p.errors[0].open, true, "it came up after the last commit");
-  assert.deepEqual(p.checks.map((c) => c.tool), ["Gremlins"]);
-  assert.deepEqual(p.visual[0].changed, ["/cart (the Checkout button, 4%)"]);
+  assert.deepEqual(p.checks.map((c) => c.tool).sort(), ["Gremlins (Assay)", "Page checks (Assay)"]);
   const md = p.markdown;
   assert.ok(md.startsWith(PROOF_START) && md.endsWith(PROOF_END));
-  for (const bit of ["✅ **Tests**: 12 passed, 0 failed", "**Tried by hand**: 1 page (`/cart`)", "1 still came up after the last commit", "✅ **Gremlins**: No problems in 40 actions (#4812)", "👀 **Looks different**: /cart (the Checkout button, 4%)", "🐢 **Slower**: /cart: largest paint 200 ms → 900 ms", "1 file isn't committed yet"]) assert.ok(md.includes(bit), bit);
+  for (const bit of ["✅ **Tests (Assay)**: 12 passed, 0 failed", "**Tried by hand**: 1 page (`/cart`)", "1 still came up after the last commit", "✅ **Gremlins (Assay)**: no problems", "⚠️ **Page checks (Assay)**: 2 findings", "1 file isn't committed yet"]) assert.ok(md.includes(bit), bit);
   assert.ok(!md.includes("other-app"));
   assert.equal(proofMarkdown(p), md);
   // Without agents in the records, and no dx calls, there is no AI line.
@@ -162,13 +160,13 @@ test("the proof says how the branch was built with agents: sessions, subagents, 
   const node = (id: string, kind: "session" | "subagent", over: Record<string, unknown> = {}) => ({ id, kind, label: id, status: "idle", lastAt: iso(now - 60_000), tools: {}, calls: 0, dxCalls: 0, depth: kind === "session" ? 0 : 1, project: "shop-website", model: "claude-opus-5-5", timeline: { from: 0, bucketMs: 1, calls: [], dx: [] }, ...over });
   const agents = [node("s:1", "session"), node("s:2", "session", { model: "claude-sonnet-5-5" }), node("a:1:x", "subagent"), node("s:3", "session", { project: "other-app" }), node("s:4", "session", { lastAt: iso(now - 30 * 86_400_000) })];
   const runs = [
-    { at: iso(now - 30_000), tool: "test", ok: true, detail: "shop-website: 12 passed, 0 failed", project: "shop-website" },
-    { at: iso(now - 25_000), tool: "mcp.run_tests", ok: false, detail: "shop-website: 1 failed", project: "shop-website" },
+    { at: iso(now - 30_000), tool: "assay.test", ok: true, detail: "shop-website: 12 passed, 0 failed", project: "shop-website" },
+    { at: iso(now - 25_000), tool: "mcp.assay_check", ok: false, detail: "shop-website: 1 failed", project: "shop-website" },
     { at: iso(now - 20_000), tool: "mcp.start_dev_server", ok: true, detail: "Started", project: "shop-website" },
     { at: iso(now - 10_000), tool: "mcp.check_url", ok: true, detail: "shop-website: loaded /cart", project: "shop-website" },
     { at: iso(now - 5_000), tool: "mcp.check_url", ok: true, detail: "other-app: loaded /", project: "other-app" },
   ];
-  const p = await prProof({ name: "shop-website", dir }, { events: [], runs, visual: [], agents: agents as never, now });
+  const p = await prProof({ name: "shop-website", dir }, { events: [], runs, agents: agents as never, now });
   assert.deepEqual(p.agents, { sessions: 2, subagents: 1, models: ["opus-5-5", "sonnet-5-5"], dxCalls: 3, testRuns: 1 });
-  assert.ok(p.markdown.includes("🤖 **Built with AI**: 2 agent sessions with 1 subagent (opus-5-5, sonnet-5-5), 3 calls through dx, tests run once through dx"), p.markdown);
+  assert.ok(p.markdown.includes("🤖 **Built with AI**: 2 agent sessions with 1 subagent (opus-5-5, sonnet-5-5), 3 calls through dx, tests run once through Assay"), p.markdown);
 });

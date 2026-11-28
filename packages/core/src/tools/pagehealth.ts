@@ -1,10 +1,9 @@
 /**
- * Speed and accessibility of a page, measured while the visual diff captures it, so the Git page
- * can mark the commit that made checkout 400 ms slower or broke a label. Speed comes from the
- * browser's own timings (navigation, largest contentful paint, long tasks, layout shift) and the
- * scripts the page loaded; accessibility from a small audit run in the page (no library): images
- * without alt text, fields without labels, buttons and links without names, low contrast, a page
- * without a language, skipped heading levels, positive tabindex and duplicate ids.
+ * What the site checks measure on a page: speed from the browser's own timings (navigation, largest
+ * contentful paint, long tasks, layout shift) and the scripts the page loaded, and accessibility from
+ * a small audit run in the page (no library). dx does the comparing of these between commits no
+ * longer (Assay's page checks do); only the measuring scripts and their types are kept, for the
+ * checks of a deployed site.
  */
 
 export interface PagePerf {
@@ -108,41 +107,3 @@ export const A11Y_AUDIT = `(() => {
   }
   return out;
 })()`;
-
-const rel = (now?: number, before?: number) => now !== undefined && before !== undefined && before > 0;
-
-/** "Slower: largest paint 1.2 s → 1.7 s" when a page got clearly slower; dev servers are noisy, so small moves don't count. */
-export function slowerThan(now: PagePerf | undefined, before: PagePerf | undefined): string | undefined {
-  if (!now || !before) return undefined;
-  const out: string[] = [];
-  const time = (label: string, a?: number, b?: number, min = 300) => {
-    if (rel(a, b) && a! - b! >= min && a! >= b! * 1.3) out.push(`${label} ${fmtMs(b!)} → ${fmtMs(a!)}`);
-  };
-  time("largest paint", now.lcpMs, before.lcpMs);
-  if (!out.length) time("load", now.loadMs, before.loadMs);
-  if (now.tbtMs !== undefined && before.tbtMs !== undefined && now.tbtMs - before.tbtMs >= 200) out.push(`main thread blocked ${fmtMs(before.tbtMs)} → ${fmtMs(now.tbtMs)}`);
-  if (now.cls !== undefined && before.cls !== undefined && now.cls - before.cls >= 0.1) out.push(`layout shift ${before.cls} → ${now.cls}`);
-  return out.length ? out.join(", ") : undefined;
-}
-
-/** "JavaScript 412 KB → 498 KB" when the page loads clearly more script. */
-export function heavierThan(now: PagePerf | undefined, before: PagePerf | undefined): string | undefined {
-  if (!now?.jsBytes || !before?.jsBytes) return undefined;
-  const d = now.jsBytes - before.jsBytes;
-  return d >= 20 * 1024 && now.jsBytes >= before.jsBytes * 1.1 ? `JavaScript ${fmtKb(before.jsBytes)} → ${fmtKb(now.jsBytes)}` : undefined;
-}
-
-/** Issues in `now` that `before` didn't have, by rule and text. */
-export function newIssues(now: A11yIssue[] | undefined, before: A11yIssue[] | undefined): A11yIssue[] {
-  if (!now || !before) return [];
-  const had = new Set(before.map((i) => `${i.rule} ${i.text}`));
-  return now.filter((i) => !had.has(`${i.rule} ${i.text}`));
-}
-
-export function fmtMs(ms: number): string {
-  return ms >= 1000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.round(ms)} ms`;
-}
-
-export function fmtKb(bytes: number): string {
-  return bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.round(bytes / 1024)} KB`;
-}

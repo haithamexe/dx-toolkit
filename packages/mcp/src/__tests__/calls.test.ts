@@ -32,7 +32,7 @@ test("a call's record says what the agent did, never what it sent or got back", 
   assert.equal(summarizeArgs("check_env", { project: "shop" }), "project=shop");
 });
 
-test("check_url and run_tests keep their numbers", () => {
+test("check_url and assay_check keep their numbers", () => {
   const page = [
     "http://shop.localhost/checkout loaded in headless Edge in 812 ms (HTTP 200): problems below.",
     "",
@@ -43,7 +43,8 @@ test("check_url and run_tests keep their numbers", () => {
   assert.equal(describeCall("check_url", { project: "shop", path: "/checkout", browser: true }, true, said(page), "shop-website"), "Loaded /checkout on shop-website: 2 errors");
   const api = "GET http://localhost:5173/api/cart → 500 Internal Server Error in 12 ms\n\nErrors shop-website logged meanwhile:\n- [runtime] TypeError: x\n    at cart.ts:2";
   assert.equal(describeCall("check_url", { url: "http://localhost:5173/api/cart" }, false, said(api, true)), "Checked http://localhost:5173/api/cart: 500, 1 server error");
-  assert.equal(describeCall("run_tests", { project: "shop" }, false, said("shop-website: 12 passed, 1 failed in 2.1s (vitest)", true), "shop-website"), "Ran shop-website's tests: 12 passed, 1 failed");
+  assert.equal(describeCall("assay_check", { project: "shop", check: "test" }, false, said("shop-website: tests fail in the project's own folder (12 passed, 1 failed, 2s, npm test)", true), "shop-website"), "Ran Assay's tests on shop-website: 12 passed, 1 failed");
+  assert.equal(describeCall("assay_check", { project: "shop", check: "attack" }, true, said("Security pass on http://localhost:3000: nothing serious found"), "shop-website"), "Ran Assay's security pass on shop-website");
   assert.equal(describeCall("stop_dev_server", { project: "shop" }, true, said("Stopping shop."), "shop-website"), "Stopped shop-website's dev server");
   assert.equal(describeCall("git_stage", { project: "shop" }, true, said("ok"), "shop-website"), "Git: stage in shop-website", "MCP git tools get a sentence of their own");
 });

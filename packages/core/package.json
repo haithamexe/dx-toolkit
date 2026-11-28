@@ -21,5 +21,8 @@
   },
   "files": [
     "dist"
-  ]
+  ],
+  "dependencies": {
+    "@haithamexe/plainkit": "^0.1.0"
+  }
 }

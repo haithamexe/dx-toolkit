@@ -2,6 +2,7 @@ import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
+import { killTree } from "@haithamexe/plainkit/process";
 import { checkPage, findBrowser, type PageCheck } from "./browser.js";
 import { ErrorTracker } from "./devErrors.js";
 import { moveDevPort } from "./devport.js";
@@ -200,12 +201,7 @@ async function runOnce(project: Project, env: Record<string, string>, pagePath: 
   child.once("error", () => (exited = -1));
   const stop = async () => {
     if (exited !== undefined) return;
-    try {
-      if (process.platform === "win32") spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true });
-      else process.kill(-child.pid!, "SIGTERM");
-    } catch {
-      child.kill();
-    }
+    killTree(child, { sync: true, signal: "SIGTERM" });
     await Promise.race([gone, sleep(5000)]);
   };
   try {

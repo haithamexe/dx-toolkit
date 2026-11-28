@@ -1,5 +1,5 @@
 import { parseArgs } from "node:util";
-import { addProofToPr, findProjects, loadConfig, prProof, projectTour, readActivity, readProject, recordRun, scanProjects, setQueryLog, queryLogState, queryReport, tourMarkdown, type Project, type UpgradeReport } from "@dx/core";
+import { addProofToPr, findProjects, loadConfig, prProof, projectTour, readActivity, readProject, recordRun, scanProjects, setQueryLog, queryLogState, queryReport, tourMarkdown, type Project } from "@dx/core";
 import { ensureDashboard } from "@dx/web/link";
 import type { Command } from "../command.js";
 import { c, info, ok, UsageError } from "../ui.js";
@@ -45,47 +45,6 @@ export const proofCommand: Command = {
     const pr = await addProofToPr(project.dir, proof.markdown);
     recordRun("proof", true, `${project.name}: added to pull request #${pr.number}`, "cli", { project: project.name });
     ok(`Added to pull request #${pr.number}: ${pr.url}`);
-  },
-};
-
-export const tryCommand: Command = {
-  name: "try",
-  summary: "Try a package upgrade in a copy of the project: type check, build, tests and pages, before and after",
-  usage: [
-    "dx try <project> <package>[@version]   e.g. dx try shop-website react@19, or next (the latest)",
-    "",
-    "The copy is the project as it is now (uncommitted changes included) under ~/.dx/snapshots: your",
-    "own folder and node_modules aren't touched. Its pages are compared with your running app, so",
-    "the dashboard starts in the background and the dev server is started when needed.",
-  ].join("\n"),
-  async run(argv) {
-    const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { path: { type: "string", short: "p" }, json: { type: "boolean" } } });
-    const spec = positionals.at(-1) ?? "";
-    if (positionals.length < 2 || !spec) throw new UsageError("dx try <project> <package>[@version]");
-    const at = spec.lastIndexOf("@");
-    const name = at > 0 ? spec.slice(0, at) : spec;
-    const version = at > 0 ? spec.slice(at + 1) : "latest";
-    const project = resolve(positionals.slice(0, -1).join(" "));
-    const client = await ensureDashboard();
-    let job = await client.post<{ id: string; step: string; finishedAt?: string; error?: string; result?: UpgradeReport }>("/api/upgrade", { dir: project.dir, name, version, paths: values.path ? values.path.split(",").map((s) => s.trim()) : undefined });
-    let said = "";
-    while (!job.finishedAt) {
-      if (job.step !== said) process.stderr.write(c.dim(`  ${job.step}\n`));
-      said = job.step;
-      await new Promise((r) => setTimeout(r, 1500));
-      job = await client.get(`/api/chaos/job?id=${job.id}`);
-    }
-    if (job.error || !job.result) throw new Error(job.error ?? "The trial didn't finish.");
-    const r = job.result;
-    if (values.json) return console.log(JSON.stringify(r, null, 2));
-    const mark = r.verdict === "breaks" ? c.red("breaks something") : r.verdict === "changes" ? c.yellow("changes things") : c.green("nothing changed that dx can see");
-    console.log(`${c.bold(`${r.target.name} ${r.target.from ?? "?"} → ${r.target.to}`)}: ${mark}`);
-    for (const s of r.summary) console.log(`  • ${s}`);
-    for (const ch of r.checks) {
-      const after = ch.after?.errors.filter((e) => !(ch.before?.errors ?? []).includes(e)) ?? [];
-      for (const e of after.slice(0, 5)) console.log(c.dim(`    ${e}`));
-    }
-    info(`The copy is ${r.copy}; dx run lists it, and the Git page's Run any commit can remove it.`);
   },
 };
 

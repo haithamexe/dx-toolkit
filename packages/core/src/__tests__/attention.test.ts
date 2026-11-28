@@ -28,6 +28,9 @@ test("what needs you is one list, the most urgent first, each with one main acti
   ]);
   assert.ok(items.every((i) => i.actions.filter((a) => a.primary).length === 1), "exactly one primary action each");
   assert.ok(!items.some((i) => i.project === "archive"), "a quiet project has nothing listed");
+  const tests = items.find((i) => i.kind === "tests")!;
+  const again = tests.actions.find((a) => a.primary)!;
+  assert.deepEqual(again.post, { path: "/api/assay/run", body: { dir: "/code/shop-website", check: "test" } }, "running the tests again is a check handed to Assay");
 });
 
 test("an action is a page to go to or a call to make, and says how its button reads afterwards", () => {
@@ -65,5 +68,6 @@ test("the Get started checklist is read from what is already true", () => {
   const steps = startedSteps({ projects: 22, claudeConnected: true, ranAnApp: true, ranTests: false });
   assert.deepEqual(steps.map((s) => s.done), [true, true, true, false]);
   assert.equal(steps[0].label, "Projects found (22)");
+  assert.equal(steps[3].label, "Run your tests with Assay");
   assert.equal(startedSteps({ projects: 0, claudeConnected: false, ranAnApp: false, ranTests: false }).every((s) => !s.done), true);
 });

@@ -29,7 +29,7 @@ That's all. The first time, dx sets itself up: it finds your projects folders an
 
 - **Run projects and see what they do.** Start a project or a whole stack (front end, API, database) with one click, at `name.localhost`, with its output, errors and requests beside it. Details: [features](docs/features.md).
 - **Save, share, release and go back** in git, with every step undoable, on the Git page.
-- **Look at what your app sent and got**, mock the API, change or pause requests, and break the app on purpose (slow network, random clicks, another date, a slow phone) before your users do.
+- **Look at what your app sent and got**, mock the API, change or pause requests, and break the app on purpose (slow network, another date, a slow phone) before your users do. Tests, the security pass and other checks run through [Assay](docs/features.md#checks-by-assay) when it is installed.
 - **Keep your computer tidy**: tools and their updates, what's listening, idle `node_modules`, outdated and vulnerable packages, Docker.
 - **See your week**: commits, pull requests and a journal, ready to send.
 - **Let your AI assistant do it too**: every dashboard action is available to it, safely. See [AI tools](docs/ai-tools.md).

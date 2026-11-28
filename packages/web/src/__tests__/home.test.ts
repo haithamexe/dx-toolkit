@@ -25,7 +25,7 @@ test("Home lists what needs you across projects, with the one-click fix and what
   const shop = project(root, "shop-website", { ".env": "SECRET=1\n" });
   project(root, "archive");
   saveConfig({ ...defaultConfig(), projectsRoots: [root] });
-  recordRun("test", false, "shop-website: 47 passed, 1 failed", "web", { project: "shop-website" });
+  recordRun("assay.test", false, "shop-website: 47 passed, 1 failed", "web", { project: "shop-website" });
 
   const home = (await call("GET /api/home")) as { projects: number; quiet: number; items: { kind: string; project: string; actions: { label: string; post?: { path: string; body: { patterns?: string[] } } }[] }[]; started: { steps: { done: boolean }[] }; running: unknown[] };
   assert.equal(home.projects, 2);
@@ -36,7 +36,7 @@ test("Home lists what needs you across projects, with the one-click fix and what
   assert.equal(env.actions[0].post?.path, "/api/env/gitignore");
   assert.ok(env.actions[0].post?.body.patterns?.includes(".env"), "the rules it lacks go with the action");
   assert.equal(home.started.steps[0].done, true, "projects were found");
-  assert.equal(home.started.steps[3].done, true, "tests have been run through dx");
+  assert.equal(home.started.steps[3].done, true, "tests have been run through Assay");
   assert.deepEqual(home.running, []);
 
   const summary = (await call("GET /api/project/summary", shop)) as { project: string; server?: unknown; health: { tests?: { failed: number }; secrets: string }; code?: { changed: number }; activity: { requests: number }; next: { label: string }[] };

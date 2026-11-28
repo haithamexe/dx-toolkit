@@ -185,9 +185,11 @@ export function describeCall(tool: string, args: Args, ok: boolean, result?: Cal
         return `Replayed a visit on ${p ?? "the app"}`;
       case "db_query":
         return `Queried ${of("database")}`;
-      case "run_tests": {
-        const m = /: (\d+) passed, (\d+) failed/.exec(text);
-        return `Ran ${of("tests")}${m ? `: ${m[1]} passed, ${m[2]} failed` : ""}`;
+      case "assay_check": {
+        const check = typeof args.check === "string" ? args.check : "a check";
+        const label: Record<string, string> = { test: "tests", look: "page checks", attack: "security pass", gremlins: "gremlins", try: "upgrade check" };
+        const m = /\((\d+) passed, (\d+) failed/.exec(text);
+        return `Ran Assay's ${label[check] ?? check} on ${p ?? "a project"}${check === "test" && m ? `: ${m[1]} passed, ${m[2]} failed` : ""}`;
       }
       case "search_code":
         return `Searched ${p ?? "a project"}'s code`;
@@ -227,18 +229,12 @@ export function describeCall(tool: string, args: Args, ok: boolean, result?: Cal
         return `Left a note on ${p ?? "a project"}`;
       case "dx_setup_check":
         return "Checked dx's setup";
-      case "visual_diff":
-        return `${args.capture ? "Captured and compared" : "Compared"} how ${p ?? "the app"} looks${typeof args.commit === "string" ? ` at ${args.commit.slice(0, 7)}` : ""}`;
       case "project_tour":
         return `Read the tour of ${p ?? "a project"}`;
       case "pr_proof":
         return `Wrote the pull request proof for ${p ?? "a project"}`;
-      case "try_upgrade":
-        return `Tried ${typeof args.package === "string" ? args.package : "a package"} ${typeof args.version === "string" ? args.version : "latest"} on ${p ?? "a project"}`;
       case "db_queries":
         return args.action === "on" ? `Switched on query logging for ${p ?? "a project"}` : args.action === "off" ? `Switched off query logging for ${p ?? "a project"}` : `Read ${of("database queries")}`;
-      case "translation_check":
-        return `Checked ${p ? `${p}'s` : "the app's"} pages for other languages`;
       case "dx_actions":
         return `Looked up what dx can do${typeof args.group === "string" ? ` (${args.group})` : ""}`;
       case "dx_do":
@@ -250,7 +246,7 @@ export function describeCall(tool: string, args: Args, ok: boolean, result?: Cal
     }
   })();
   // check_url and a test run already say what went wrong, in numbers.
-  if (ok || tool === "check_url" || (tool === "run_tests" && sentence.includes(" passed, "))) return sentence;
+  if (ok || tool === "check_url" || (tool === "assay_check" && sentence.includes(" passed, "))) return sentence;
   const why = QUIET_FAILURES.has(tool) ? "" : clip(maskText(text.split("\n")[0] ?? "").trim(), 120);
   return `${sentence}: failed${why ? ` (${why})` : ""}`;
 }

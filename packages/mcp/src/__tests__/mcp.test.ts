@@ -41,6 +41,26 @@ fs.writeFileSync(
    }).listen(0, "127.0.0.1", () => console.log("  Local:   http://localhost:" + s.address().port + "/"));`,
 );
 
+// A project with tests, and a stand-in Assay (named by ASSAY_BIN, which the server and the dashboard it starts inherit):
+// it records its arguments and answers like Assay's JSON contracts do. Nothing real is run.
+const tested = path.join(root, "tested-shop");
+fs.mkdirSync(tested);
+fs.writeFileSync(path.join(tested, "package.json"), JSON.stringify({ name: "tested-shop", scripts: { test: "node --test" } }));
+const assayLog = path.join(root, "assay-calls.log");
+const standIn = path.join(root, "assay-stand-in.js");
+fs.writeFileSync(
+  standIn,
+  `const a = process.argv.slice(2);
+require("node:fs").appendFileSync(${JSON.stringify(assayLog)}, JSON.stringify(a) + "\\n");
+if (a[0] === "test" && process.env.ASSAY_STAND_IN === "needs") { console.error("Testing your own folder needs a person's yes: assay allow-run --here"); process.exit(1); }
+if (a[0] === "test") { console.log(JSON.stringify({ schema: "assay.test/1", name: "tested-shop", ok: true, passed: 5, failed: 0, framework: "node", secs: 1, command: "npm test", where: "here", failures: [] })); process.exit(0); }
+if (a[0] === "look") { console.log(JSON.stringify({ schema: "assay.look/1", look: { ran: true, pages: ["/"], newProblems: 1 }, verdict: { headline: "1 thing to decide" }, findings: [{ title: "Things overlap on /", severity: "medium", tier: "proven" }] })); process.exit(0); }
+process.exit(1);
+`,
+);
+process.env.ASSAY_BIN = standIn;
+const assayCalls = () => (fs.existsSync(assayLog) ? fs.readFileSync(assayLog, "utf8").trim().split(String.fromCharCode(10)).map((l) => JSON.parse(l) as string[]) : []);
+
 // Claude Code's folder for the agents resource: made up, so no real session is read.
 const claudeHome = fs.mkdtempSync(path.join(os.tmpdir(), "dx-mcp-claude-"));
 const { findDashboard } = await import("@dx/web/link");
@@ -67,7 +87,7 @@ async function call(name: string, args: Record<string, unknown> = {}): Promise<{
 test("lists the running-app tools next to the others", async () => {
   const { tools } = await client.listTools();
   const names = tools.map((t) => t.name);
-  for (const name of ["start_dev_server", "stop_dev_server", "restart_dev_server", "dev_servers", "dev_logs", "dev_errors", "wait_for_rebuild", "check_url", "dx_setup_check", "list_projects", "run_tests", "network_log", "db_query", "activity_log", "replay_visit", "machine_info", "api_map", "mock_server"]) {
+  for (const name of ["start_dev_server", "stop_dev_server", "restart_dev_server", "dev_servers", "dev_logs", "dev_errors", "wait_for_rebuild", "check_url", "dx_setup_check", "list_projects", "assay_check", "network_log", "db_query", "activity_log", "replay_visit", "machine_info", "api_map", "mock_server"]) {
     assert.ok(names.includes(name), name);
   }
 });
@@ -275,7 +295,7 @@ test("prompts: ready-made requests with the project filled in, and its name comp
   for (const name of ["fix_errors", "ship_check", "understand_project", "break_it", "whats_running"]) assert.ok(prompts.some((p) => p.name === name), name);
   const got = await client.getPrompt({ name: "ship_check", arguments: { project: "tiny-shop" } });
   const text = (got.messages[0].content as { text: string }).text;
-  assert.ok(text.includes("tiny-shop") && text.includes("unsaved_work") && text.includes("run_tests"));
+  assert.ok(text.includes("tiny-shop") && text.includes("unsaved_work") && text.includes("assay_check"));
   const done = await client.complete({ ref: { type: "ref/prompt", name: "fix_errors" }, argument: { name: "project", value: "tin" } });
   assert.deepEqual(done.completion.values, ["tiny-shop"]);
 });
@@ -294,7 +314,7 @@ test("dx_do answers with structured content as well as text; the dev tools are t
   assert.deepEqual(agents.agents, []);
 });
 
-test("tool descriptions stay short enough for an agent to read all 52, and come in the same order every time", async () => {
+test("tool descriptions stay short enough for an agent to read all of them, and come in the same order every time", async () => {
   const first = (await client.listTools()).tools;
   const second = (await client.listTools()).tools;
   assert.deepEqual(first.map((t) => t.name), second.map((t) => t.name), "a fixed order, so a client can cache the list");
@@ -305,7 +325,7 @@ test("tool descriptions stay short enough for an agent to read all 52, and come 
 
 test("every client is told when to prefer dx's tools, and the ones allowed without asking exist and change nothing risky", async () => {
   const instructions = client.getInstructions() ?? "";
-  for (const word of ["start_dev_server", "run_tests", "dx_verify", "dx_status", "dx_do_risky"]) assert.ok(instructions.includes(word), word);
+  for (const word of ["start_dev_server", "assay_check", "dx_verify", "dx_status", "dx_do_risky"]) assert.ok(instructions.includes(word), word);
   const { tools } = await client.listTools();
   const byName = new Map(tools.map((t) => [t.name, t]));
   const { DX_ALLOWED_TOOLS } = await import("@dx/core");
@@ -319,7 +339,7 @@ test("dx_status says where a project stands in one call, and dx_verify gives one
   // Earlier tests may have left the app running with an error: start from nothing.
   await call("stop_dev_server", { project: "tiny-shop" });
   const before = await call("dx_status", { project: "tiny-shop" });
-  assert.ok(before.text.includes("tiny-shop") && /Not running/.test(before.text) && /Tests: none run through dx yet/.test(before.text), before.text);
+  assert.ok(before.text.includes("tiny-shop") && /Not running/.test(before.text) && /Tests: none run through Assay yet/.test(before.text), before.text);
   assert.ok((await call("dx_status", { project: "no-such-project-xyz" })).isError);
 
   const started = await call("start_dev_server", { project: "tiny-shop" });
@@ -355,8 +375,8 @@ test("a website project is listed, its status says what dx knows without a call,
     assert.match(status.text, /shop-staging is a website/);
     assert.match(status.text, /staging\.shop-website\.dev \(staging; mocks, rules and chaos on\): not checked yet/);
     assert.match(status.text, /Problems recorded in the last hour: 1/);
-    for (const tool of ["start_dev_server", "dev_errors", "search_code", "run_tests"]) {
-      const r = await call(tool, tool === "search_code" ? { project: "shop-staging", query: "x" } : { project: "shop-staging" });
+    for (const tool of ["start_dev_server", "dev_errors", "search_code", "assay_check"]) {
+      const r = await call(tool, tool === "search_code" ? { project: "shop-staging", query: "x" } : tool === "assay_check" ? { project: "shop-staging", check: "test" } : { project: "shop-staging" });
       assert.ok(r.isError, tool);
       assert.match(r.text, /is a website, so this needs its code on this computer/, tool);
     }
@@ -365,4 +385,26 @@ test("a website project is listed, its status says what dx knows without a call,
   } finally {
     removeUrlProject(site.dir);
   }
+});
+
+test("assay_check hands a check to Assay and tells the answer in a few lines; dx_verify runs the tests through it", async () => {
+  const t = await call("assay_check", { project: "tested-shop", check: "test", match: "adds up" });
+  assert.ok(!t.isError, t.text);
+  assert.match(t.text, /tested-shop: tests pass in the project's own folder \(5 passed, 0 failed/);
+  assert.deepEqual(assayCalls().at(-1)!.slice(0, 5), ["test", "--match", "adds up", "--here", "--repo"], "the project's own folder, with the arguments built by dx");
+  const l = await call("assay_check", { project: "tested-shop", check: "look", range: "main..HEAD", pages: ["/"] });
+  assert.ok(!l.isError, l.text);
+  assert.match(l.text, /1 new problem\(s\)\. 1 thing to decide/);
+  assert.match(l.text, /\[medium, proven\] Things overlap on \//);
+  const bad = await call("assay_check", { project: "tested-shop", check: "try", package: "react; ls" });
+  assert.ok(bad.isError);
+  assert.match(bad.text, /isn't a package name/);
+  const calls = assayCalls();
+  for (const c of calls) for (const flag of ["--writes", "--network", "--scripts", "allow-run"]) assert.ok(!c.includes(flag), `${flag} is never passed`);
+  const v = await call("dx_verify", { project: "tested-shop" });
+  assert.ok(!v.isError, v.text);
+  assert.match(v.text, /tested-shop: verified: 5 test\(s\) pass \(node\)/);
+  assert.deepEqual(assayCalls().at(-1)!.slice(0, 3), ["test", "--here", "--changed"]);
+  const s = await call("dx_status", { project: "tested-shop" });
+  assert.match(s.text, /Last tests: .*5 passed, 0 failed/);
 });

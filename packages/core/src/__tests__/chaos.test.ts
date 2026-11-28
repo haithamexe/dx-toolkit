@@ -7,7 +7,7 @@ import { test } from "node:test";
 process.env.DX_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "dx-chaos-test-"));
 fs.writeFileSync(path.join(process.env.DX_HOME, "config.json"), JSON.stringify({ projectsRoots: [], autoConnectAi: false, activityDays: 7 }));
 const core = await import("../index.js");
-const { decideChaos, breakJson, cleanChaos, setChaos, loadChaos, chaosReport, logoutWindow, zonedTime, emulationCommands, seeded, JUNK, declaredRoutes, routeFits, normalRoute, findGraveyard, compareBehaviour, callsOf, envUsage, envNames, probeEnv, appendActivity, nextActivityId } = core;
+const { decideChaos, breakJson, cleanChaos, setChaos, loadChaos, chaosReport, logoutWindow, zonedTime, emulationCommands, declaredRoutes, routeFits, normalRoute, findGraveyard, envUsage, envNames, probeEnv, appendActivity, nextActivityId } = core;
 
 const dirOf = (name: string, files: Record<string, string>) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), `${name}-`));
@@ -114,16 +114,6 @@ test("emulation: a cheap phone on 3G, another time zone, and back", () => {
   assert.deepEqual(emulationCommands({}), []);
 });
 
-test("gremlins: seeded, so a run can be done again", () => {
-  const a = seeded(42);
-  const b = seeded(42);
-  const xs = Array.from({ length: 20 }, () => a());
-  assert.deepEqual(xs, Array.from({ length: 20 }, () => b()));
-  assert.ok(xs.every((x) => x >= 0 && x < 1));
-  assert.notDeepEqual(xs, Array.from({ length: 20 }, seeded(43)));
-  assert.ok(JUNK.includes("") && JUNK.some((j) => j.length >= 5000) && JUNK.some((j) => /DROP TABLE/.test(j)));
-});
-
 test("graveyard: routes and pages from the code, matched against what was used", () => {
   const dir = dirOf("shop-website", {
     "package.json": "{}",
@@ -159,37 +149,6 @@ test("graveyard: routes and pages from the code, matched against what was used",
   assert.equal(g.pages.find((p) => p.path === "/settings/billing")!.uses, 1);
   assert.equal(g.pages.find((p) => p.path === "/about")!.uses, 0);
   assert.equal(g.unmatched, 1);
-});
-
-test("behaviour diff: calls, answers, errors and warnings compared by path", () => {
-  const page = (o: Partial<import("../index.js").PageCheck>): import("../index.js").PageCheck => ({ url: "http://localhost:5173/", ok: true, ms: 1, browser: "Chrome", exceptions: [], consoleErrors: [], consoleWarnings: [], failedRequests: [], ...o });
-  const before = page({
-    requests: [
-      { url: "http://localhost:4001/api/cart", method: "GET", status: 200, type: "Fetch" },
-      { url: "http://localhost:4001/api/track", method: "POST", status: 204, type: "XHR" },
-      { url: "http://localhost:4001/@vite/client", method: "GET", status: 200, type: "Fetch" },
-    ],
-    consoleWarnings: [{ text: "old warning" }],
-  });
-  const after = page({
-    url: "http://shop-website.localhost:1355/",
-    requests: [
-      { url: "http://shop-website.localhost/api/cart", method: "GET", status: 200, type: "Fetch" },
-      { url: "http://shop-website.localhost/api/cart", method: "GET", status: 200, type: "Fetch" },
-      { url: "http://shop-website.localhost/api/user/7", method: "GET", status: 500, type: "Fetch" },
-    ],
-    exceptions: [{ text: "TypeError: x is undefined\n    at app.js:1" }],
-  });
-  assert.deepEqual(callsOf(before).map((c) => c.key), ["GET /api/cart", "POST /api/track"], "the dev server's own files left out");
-  const d = compareBehaviour(before, after, "/");
-  const texts = d.changes.map((c) => `${c.tone}: ${c.text}`);
-  assert.ok(texts.includes("worse: GET /api/cart is called 2 times, was 1"));
-  assert.ok(texts.includes("worse: New call: GET /api/user/:id → 500"));
-  assert.ok(texts.includes("change: No longer called: POST /api/track"));
-  assert.ok(texts.includes("worse: New error: TypeError: x is undefined"));
-  assert.ok(texts.includes("better: Warning gone: old warning"));
-  assert.equal(d.changes[0].tone, "worse", "worse first");
-  assert.ok(compareBehaviour(before, before).same);
 });
 
 test("missing values: which .env values the code uses, and which crash the app without them", async () => {

@@ -1,25 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-const { slowerThan, heavierThan, newIssues, qrMatrix, qrPath } = await import("../index.js");
-
-test("speed: only a clear slowdown or a heavier page counts; dev servers are noisy", () => {
-  assert.equal(slowerThan({ lcpMs: 900 }, { lcpMs: 800 }), undefined, "100 ms isn't a change");
-  assert.equal(slowerThan({ lcpMs: 1700 }, { lcpMs: 1200 }), "largest paint 1.2 s → 1.7 s");
-  assert.equal(slowerThan({ loadMs: 800, tbtMs: 350 }, { loadMs: 790, tbtMs: 20 }), "main thread blocked 20 ms → 350 ms");
-  assert.equal(slowerThan({ cls: 0.25 }, { cls: 0.02 }), "layout shift 0.02 → 0.25");
-  assert.equal(slowerThan({ lcpMs: 2000 }, undefined), undefined, "nothing to compare with");
-  assert.equal(heavierThan({ jsBytes: 512_000 }, { jsBytes: 420_000 }), "JavaScript 410 KB → 500 KB");
-  assert.equal(heavierThan({ jsBytes: 425_000 }, { jsBytes: 420_000 }), undefined);
-});
-
-test("accessibility: new problems are the ones the commit before didn't have", () => {
-  const before = [{ rule: "lang" as const, text: "The page has no language" }];
-  const now = [...before, { rule: "alt" as const, text: "Image without alt text: logo.png" }];
-  assert.deepEqual(newIssues(now, before), [now[1]]);
-  assert.deepEqual(newIssues(before, now), []);
-  assert.deepEqual(newIssues(now, undefined), [], "no earlier capture: nothing is new");
-});
+const { qrMatrix, qrPath, PERF_INIT, PERF_READ, A11Y_AUDIT } = await import("../index.js");
 
 test("QR codes: the size of the version, finder patterns in three corners, a path to draw", () => {
   const m = qrMatrix("http://192.168.1.23:54321/__dx/phone?c=0123456789abcdef0123456789abcdef");
@@ -33,4 +15,8 @@ test("QR codes: the size of the version, finder patterns in three corners, a pat
   const p = qrPath(qrMatrix("hi"));
   assert.equal(p.size, 29);
   assert.match(p.d, /^M\d+ \d+h1v1h-1z/);
+});
+
+test("the measuring scripts that site checks use are still there", () => {
+  for (const script of [PERF_INIT, PERF_READ, A11Y_AUDIT]) assert.doesNotThrow(() => new Function(`return ${script}`));
 });

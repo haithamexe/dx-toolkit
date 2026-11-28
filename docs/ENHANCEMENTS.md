@@ -16,7 +16,7 @@ Researched 10 Nov 2026 from five angles: local running and machine setup, debugg
 | 6 | **One `writeFileAtomic`** for every state file; make the `runs.jsonl` trim safe against appends from MCP processes. | config, dashboard info, Floppy, seed, scaffold, prepare, AI setup write in place | S-M |
 | 7 | **Dialogs and toasts for screen readers**: queue `confirmDialog` (a second call today strands the first promise), label the dialog, errors as `role=alert`, visible focus on `.main` and agent nodes. | `app.js:169`, `index.html:33`, 3 `:focus-visible` rules | S |
 | 8 | **MCP tool answers that steer the agent**: `detail: concise \| full` on the big tools, every truncated answer ends with how to narrow it, descriptions cut to about 300 characters (longest are 970), tools listed in a fixed order. | Anthropic's *Writing tools for agents*: concise answers used 72 tokens against 206 | S per tool |
-| 9 | **Fail loudly on duplicate routes** (one merged route map built at start, with a test) and a shared capped `JobStore` for the jobs maps (visual's never forgets). | ten route tables chained with `??` | S-M |
+| 9 | **Fail loudly on duplicate routes** (one merged route map built at start, with a test) and a shared capped `JobStore` for the jobs maps (visual's never forgets; the visual diff has since moved to Assay). | ten route tables chained with `??` | S-M |
 
 ## Batch 2a: speed and freezes
 
@@ -72,7 +72,7 @@ The owner asked for a hard look at how much text and how many sections there are
 1. Delete or shorten every subtitle over 8 words and the hint paragraphs (about 15 subtitles; the longest is Break it's 40 words); move field hints to tooltips; drop zero-state widgets and the "nothing recorded" explanations; one-line empty states.
 2. Collapse by default: Overview's API spec, About this project and Settings it needs (top 5 rows plus "Show all" for the endpoint, folder and commit lists); Machine's sections (a one-line strip of the four headline numbers, then only what needs attention; the fnm instruction once, not six times; tool paths in a tooltip); Summary lists capped at 5 with "Show more"; Settings opens on Checks only, the rest folded.
 3. Say things once: one terminal picker (in Settings), one alert switch, one unsaved-work banner.
-4. Delete settings that only have one sensible value (history, localhost recording, local domains and ports, history size, visual diffs, alert switches, scan depth, dev-server timeout, AI auto-connect and the like) and hide the few that remain (retention, depth, editor, terminal, GitHub user) under Advanced, auto-detected.
+4. Delete settings that only have one sensible value (history, localhost recording, local domains and ports, history size, visual diffs (moved to Assay since), alert switches, scan depth, dev-server timeout, AI auto-connect and the like) and hide the few that remain (retention, depth, editor, terminal, GitHub user) under Advanced, auto-detected.
 5. Turn the "history is off" page into nothing: it's on by default, and the only way to reach the off state is to have turned it off; show one line with a switch.
 
 **Done:** 87 subtitles and hints cut or turned into tooltips (`pageHead` takes `[text, tooltip]`); empty paragraphs take no room (CSS `:empty`); Overview is the project, a one-line API spec and a closed "About this project" with closed parts and `foldRows` (5 rows, "Show all N", shared with Summary and Machine); Summary's lists are capped and its switches are in a More menu; Machine shows what needs attention and four closed sections with a one-line note each; Settings opens on the checks, the rest folded, Advanced inside Preferences, one alert switch; zero-state widgets are gone (Break it's "What broke", "Everything is backed up", Cleanup's reason line); the terminal picker is only in Settings.
@@ -87,7 +87,7 @@ The owner asked for a hard look at how much text and how many sections there are
 - Auto-journal from commits, releases and applied fixes; a weekly summary saved on its own.
 
 **Done in phase 2:** `livePoll(fn, ms)` replaces the Refresh and Check again buttons (Overview, All projects, Ports, Machine, Env & secrets, Settings' checks, Code, Cleanup, Docker); Dependencies audits when opened or stale (6 h); Settings autosaves with an Undo toast; `git fetch --prune --no-tags` for projects with a dev server or a recently viewed Code page (`web/src/gitfetch.ts`); first-sight setup (`core/tools/autosetup.ts`: `.gitignore` rules for a new project with an exposed `.env`; existing projects are baselined, never touched); `autoFixConfig` (missing editor, no projects folder); journal lines for an applied fix and a release; a weekly summary saved on its own.
-**Left in phase 2:** Undo for the `.gitignore` addition (it's an appended, commented block, visible in `git diff`); `.env` from the example is still made by Run's prepare step, not on first sight; background cleanup scan and the mock refresh, the visual capture on first start, the PR proof and the pre-filled commit message; the Env page and Create-mocks buttons that remain; the deps audit isn't scheduled when nobody has the page open.
+**Left in phase 2:** Undo for the `.gitignore` addition (it's an appended, commented block, visible in `git diff`); `.env` from the example is still made by Run's prepare step, not on first sight; background cleanup scan and the mock refresh, the visual capture on first start (moved to Assay), the PR proof and the pre-filled commit message; the Env page and Create-mocks buttons that remain; the deps audit isn't scheduled when nobody has the page open.
 
 ### Phase 3: fewer pages (the sidebar goes from 13 items to about 7). Mostly done, see "Done in phase 3" below
 
@@ -99,7 +99,7 @@ Shown only when they have something: Agents (as the existing edge tab while an a
 
 ### Words
 
-Plainer names: Spec & mocks, Mock server, Mock mode become API docs, Fake API, Use fake answers; Repeater, Rules, Intercept become Resend a request, Change requests, Pause requests; Sessions become Page visits; Behaviour diff, Graveyard, Gremlins become Compare with an earlier version, Unused code and routes, Click everything; Clock, Weak phone, Languages become Another date, Slow phone, Long text; Scenes, Snapshots, Proof, Bug bundle become Saved data sets, Run an old version, Pull request summary, Shareable bug file; Take over becomes Mine now; "Not pushed anywhere" becomes "Not on GitHub yet"; This computer, Code, Look back, Env & secrets become Computer, Git, Summary, Secrets. The route ids stay, so links keep working.
+Plainer names: Spec & mocks, Mock server, Mock mode become API docs, Fake API, Use fake answers; Repeater, Rules, Intercept become Resend a request, Change requests, Pause requests; Sessions become Page visits; Behaviour diff, Graveyard, Gremlins become Compare with an earlier version, Unused code and routes, Click everything (the behaviour diff and Gremlins have since moved to Assay); Clock, Weak phone, Languages become Another date, Slow phone, Long text; Scenes, Snapshots, Proof, Bug bundle become Saved data sets, Run an old version, Pull request summary, Shareable bug file; Take over becomes Mine now; "Not pushed anywhere" becomes "Not on GitHub yet"; This computer, Code, Look back, Env & secrets become Computer, Git, Summary, Secrets. The route ids stay, so links keep working.
 
 ### README
 
@@ -112,7 +112,7 @@ One note on the reviews: the first-time reviewer saw the Activity history off, b
 **Errors and debugging**
 - **Group errors by the app's own frames**, not line numbers, and show "grouped because…" with Merge/Unmerge. Today one edit above an error splits its group. (Sentry grouping docs.) M
 - **Error states: new, seen, resolved, back again after commit X** with a toast only for new and back-again. (PostHog alerts, *snippet*.) S-M
-- **Visual diff stability**: capture again until two frames match, and per-page "ignore this region" masks kept as selectors, an ignore applying to one commit only. (Vitest visual testing, Argos, Chromatic: *snippets*.) S + M
+- **Moved to Assay (Nov 2026). Visual diff stability**: capture again until two frames match, and per-page "ignore this region" masks kept as selectors, an ignore applying to one commit only. (Vitest visual testing, Argos, Chromatic: *snippets*.) S + M
 - **Mock drift**: when a call was forwarded to the real server, compare its masked shape with the mock and mark the mock stale, with "re-record from the cache". (MSW, WireMock: *snippets*.) M
 - **Repeater**: a visible "send through my rules and mocks" toggle (off by default), decode query and form parameters in the request view, host:port filters, and "compare with the recorded answer" ignoring ids, dates and `•••`. (Proxyman, Chrome DevTools 152.) S + M
 - **Agents' view of the activity log**: a summary answer (slowest, failing, repeated N+1) instead of 2,000 events. (Chrome DevTools AI assistance.) S-M
@@ -149,7 +149,7 @@ One note on the reviews: the first-time reviewer saw the Activity history off, b
 - **Split `app.js`** (11.8k lines; `gitPage` alone 2.2k) into ES modules, core first, then a page each. `script-src 'self'` allows it. L, low risk when mechanical.
 - **Hooks as the source for waiting and stuck** (an opt-in `http` hook to loopback keeping only tool name, ids and timing) instead of guessing from file times. M
 - **Cost and context numbers** from Claude Code's statusline JSON written to a small file (no transcripts), shown on nodes and in Floppy. M
-- **MCP tasks** for the long tools (`run_tests`, `try_upgrade`, `visual_diff`), only for clients that declare it; **elicitation** for `dx_do_risky` where supported. Check the pinned SDK first. M-L
+- **MCP tasks** for the long tools (`run_tests`, `try_upgrade` and `visual_diff` have moved to Assay; now `assay_check`), only for clients that declare it; **elicitation** for `dx_do_risky` where supported. Check the pinned SDK first. M-L
 - **Timeline per visit with a dragged range** that filters requests, console, queries and server lines (Playwright trace viewer). M; screenshots at the failing step are L and need masking.
 - **Tests where secrets and parsing live**: `mask`, `rules`, `openapi`, `yaml`, `versions`, `status`, `devport`, `terminals` have no test file by name (31 of 80 core tool files); plus a headless smoke test that opens each route and fails on a console error, and `npm run test:quick`. M
 

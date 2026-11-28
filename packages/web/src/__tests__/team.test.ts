@@ -70,16 +70,6 @@ test("the proof is read from the branch; adding it to a pull request refuses wit
   assert.equal((await call("/api/proof/pr", { dir: app, markdown: "anything" })).status, 409);
 });
 
-test("trying an upgrade checks the package and version before anything runs", async () => {
-  const c = await call(`/api/upgrade?${q}`);
-  assert.equal(c.status, 200);
-  assert.deepEqual(c.data.choices.map((x: { name: string }) => x.name), ["react"]);
-  assert.equal((await call("/api/upgrade", { dir: app, name: "left-pad", version: "latest" })).status, 400);
-  assert.equal((await call("/api/upgrade", { dir: app, name: "react", version: "19 && calc" })).status, 400);
-  assert.equal((await call("/api/upgrade", { dir: app, name: "../react" })).status, 400);
-  assert.equal((await call("/api/upgrade", { dir: path.join(root, "nope"), name: "react" })).status, 404);
-});
-
 test("a copy of a stack uses the project's own database and gets a port of its own", async () => {
   const { startDevServer, devServer, stopDevServer } = await import("../dev.js");
   const { readProject } = await import("@dx/core");

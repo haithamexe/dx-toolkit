@@ -31,7 +31,7 @@ dx connects itself to **Claude Code, Claude Desktop, Cursor, Windsurf and VS Cod
 
 ### Make dx the way your agent runs, tests and checks your app
 
-dx tells every client when to prefer its tools (the MCP server's own instructions): `start_dev_server` and not `npm run dev`, `run_tests` and not `npm test`, `dx_verify` after an edit, `check_url` for a page, `dx_status` for where things stand. For a project's Claude Code sessions in particular, one command makes it stick:
+dx tells every client when to prefer its tools (the MCP server's own instructions): `start_dev_server` and not `npm run dev`, `assay_check` and not `npm test`, `dx_verify` after an edit, `check_url` for a page, `dx_status` for where things stand. For a project's Claude Code sessions in particular, one command makes it stick:
 
 ```bash
 dx claude todo-app
@@ -40,12 +40,12 @@ dx claude todo-app
 (or `dx claude` inside the project, `dx claude --all` for every project; a project dx first sees later gets it by itself; **Set up Claude to use dx** is in a project's More menu). It adds three local things, none of them committed (both files are listed in the repository's own `.git/info/exclude`, never its `.gitignore`):
 
 - **`CLAUDE.local.md`**: a short marked block naming the dx tools to use here, with the project's own test and dev commands.
-- **`.claude/settings.local.json`**: the dx tools that read, or run the project's own tests and dev server, allowed without a prompt (`run_tests`, `start_dev_server`, `dx_verify`, `dx_status`, `dev_errors`, `check_url` and a few more). Commits, deletes, `.env` values and the like keep asking, because they go through `dx_do_risky`.
+- **`.claude/settings.local.json`**: the dx tools that read, or run the project's own tests and dev server, allowed without a prompt (`assay_check`, `start_dev_server`, `dx_verify`, `dx_status`, `dev_errors`, `check_url` and a few more). Commits, deletes, `.env` values and the like keep asking, because they go through `dx_do_risky`.
 - **A hint hook**: when Claude is about to run a test or dev command in a shell (`npm test`, `vitest`, `pytest`, `go test`, `npm run dev`, `vite`…), `dx hook pre-bash` adds a line telling it to use the dx tool instead. It only nudges: the command still runs, and still asks you as it would have. A command that isn't a test or dev command costs about 80 ms.
 
 What was already in those files is kept, and `dx claude --undo` removes only what dx added (`--status` says what's set up). A settings file that isn't valid JSON is left exactly as it is.
 
-**`dx_status`** answers in one call: whether the dev server runs and where, the errors it shows now, how the last test run went and when, and unsaved work; for a [website project](features.md#a-website-as-a-project) it says where each site's last checks stand, its mocks and the problems of the last hour (`activity_log` takes a website too; tools that need code refuse it and name the ones that work). **`dx_verify`** does the loop after an edit in one call: waits for the rebuild, runs the tests related to the change (all of them where the framework can't tell), and with a `path` loads that page in a headless browser; the answer is one short verdict with only what failed.
+**`dx_status`** answers in one call: whether the dev server runs and where, the errors it shows now, how the last test run through Assay went and when, and unsaved work; for a [website project](features.md#a-website-as-a-project) it says where each site's last checks stand, its mocks and the problems of the last hour (`activity_log` takes a website too; tools that need code refuse it and name the ones that work). **`dx_verify`** does the loop after an edit in one call: waits for the rebuild, runs the tests related to the change through [Assay](features.md#checks-by-assay) when it is installed (all of them where the framework can't tell), and with a `path` loads that page in a headless browser; the answer is one short verdict with only what failed. The tests run in the project's own folder with your uncommitted work, which Assay lets run only after you have run `assay allow-run --here` in that folder; until then the verdict says so and shows the command, and when Assay isn't installed it says where to get it.
 
 ### Let your AI run your app
 
@@ -62,19 +62,13 @@ Ask your agent to work on a project and check its own work, for example *"Start 
 | `set_stack` | Defines a stack dx can't find by itself, such as two repositories, by writing it to `.devrc.json` |
 | `clone_project` | Clones a repository and gets it ready: packages installed with the tool it uses, `.env` made from `.env.example`, and the variables that still need a value |
 | `check_env` | What a project's `.env` is missing compared with `.env.example`, `.env` files git would commit, keys or tokens in tracked files, and the `.gitignore` rules that keep secrets out of git |
-| `run_tests` | Runs the project's tests and returns each failure with its name, file and line, and expected against actual; `match` reruns just the ones being fixed |
+| `assay_check` | Hands a check to [Assay](https://github.com/haithamexe/assay), which dx does not carry itself: `test` (the project's own tests, each failure with its name, file and line, expected against actual), `look` (the pages in a real browser over a commit range: layout, accessibility, errors, speed, untranslated text), `attack` (a security pass on the running app), `gremlins` (random clicking, with the steps that broke it) and `try` (one package at a new version in a throwaway copy). Whatever runs your code, changes data or reaches the registry needs your own `assay allow-run` in a terminal; the answer names the command and dx never runs it. Without Assay installed, the answer says where to get it |
 | `network_log` | The requests the app made through its `.localhost` address, with status, timing and bodies (credentials masked): what the front end sent the API, and what came back |
 | `activity_log` | What happened in the app, in order: what the user clicked, the routes they went through, each request with its payload and response, console output and errors in the browser and on the server. Ask *"I clicked checkout and nothing happened, why?"* and the agent reads the steps that led there. `site` and `env` narrow it to a deployed site the dx browser recorded |
 | `replay_visit` | Does what you did again in a headless browser: opens the page a visit started on, clicks what you clicked, and reports what broke. The agent reproduces your bug, fixes it, and replays it to confirm |
-| `visual_diff` | Whether a commit changed how the app looks: each page changed or the same, the share of pixels and where ("around the Checkout button"), with the diff image. `capture: true` captures the current HEAD first |
-| `security_check` | A friendly security pass on the app: unescaped script, calls that work without a session, CSRF, CORS, cookies, headers, stack traces, SQL errors, login limits, each with the request that shows it and what to fix |
 | `realistic_data` | Fills the development database with realistic, connected data from its schema (list, make a scene, load one; what was there is saved first) |
 | `chaos_mode` | Turns Chaos mode on or off (level, seed, which calls), sets the page's fake clock and the weak phone, and reports what broke: blank pages, uncaught errors, stuck spinners, orders sent twice, each with the chaos before it |
-| `run_gremlins` | A headless browser clicks, types nonsense and double-submits through the app at random, and returns each problem with the steps to reproduce it |
-| `behaviour_diff` | The same pages on the working copy and an earlier commit: calls, answers, errors and warnings compared |
 | `env_values_that_matter` | Which .env values crash the app or break the page when missing, which nothing notices, and which the code never uses |
-| `translation_check` | Pages with longer, accented text and right to left: text that's cut off or spills out, and text that isn't in the translation files, with its file and line |
-| `try_upgrade` | Upgrades one package in a throwaway copy and reports what breaks or changes: type check, build, tests, and the pages' looks, calls, errors and speed |
 | `db_queries` | Switches the compose database's statement log on or off, and lists each request's queries: N+1, slow queries, busy requests |
 | `search_code` | Find a file by name (fuzzy) or a word, phrase or regular expression inside a project's files: ranked, with the matching lines, instead of grep or find. Reads only what git lists for the project and never inside `.env` files, keys or certificates |
 | `db_query` | A read-only query against the project's development database (Postgres, MySQL/MariaDB, MongoDB, Redis in docker-compose), to check what an action actually stored |
@@ -101,7 +95,7 @@ When dx's own repository is one of your projects, your agent can work on dx itse
 
 ### Everything the dashboard does
 
-Your agent can also use dx the way you do on the dashboard, every page of it: run and check apps, git (status, staging, commits, branches, tags, releases, undo), the API spec, mocks, rules and the Repeater, the activity history, the project's own tools, realistic data, chaos and the security pass, `.env` files, this computer (processes, Docker, ports, cleanup, dependencies), the summary and journal, and dx's settings. Ask it things like *"commit what's staged on shop-website with a good message and push"* or *"turn chaos on for todo-app, click through checkout, and tell me what broke"*.
+Your agent can also use dx the way you do on the dashboard, every page of it: run and check apps, git (status, staging, commits, branches, tags, releases, undo), the API spec, mocks, rules and the Repeater, the activity history, the project's own tools, realistic data, chaos, the checks by Assay, `.env` files, this computer (processes, Docker, ports, cleanup, dependencies), the summary and journal, and dx's settings. Ask it things like *"commit what's staged on shop-website with a good message and push"* or *"turn chaos on for todo-app, click through checkout, and tell me what broke"*.
 
 | Tool | What the agent gets |
 |---|---|

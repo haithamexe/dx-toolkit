@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import type { Readable, Writable } from "node:stream";
+import { CdpPipe, type CdpSend } from "@haithamexe/plainkit/cdp";
 import { dxPath } from "../config.js";
 import type { ActivityEvent, ActivityInput } from "./activity.js";
 import { browserInstallFix, findBrowser } from "./browser.js";
@@ -103,94 +104,7 @@ export function checkOpenUrl(raw: string): string {
 
 // ------------------------------------------------------------------ the pipe
 
-type Message = { id?: number; result?: unknown; error?: { message: string }; method?: string; params?: Record<string, unknown>; sessionId?: string };
-export type CdpSend = <T = unknown>(method: string, params?: object, sessionId?: string, timeoutMs?: number) => Promise<T>;
-
-/** The DevTools protocol over a pipe: JSON messages, each ended by a NUL byte. */
-export class PipeConnection {
-  private id = 0;
-  private pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>();
-  private chunks: Buffer[] = [];
-  private closedFlag = false;
-  onEvent: (method: string, params: Record<string, unknown>, sessionId?: string) => void = () => undefined;
-  onClose: () => void = () => undefined;
-
-  constructor(
-    private out: Writable,
-    input: Readable,
-  ) {
-    input.on("data", (chunk: Buffer) => this.receive(chunk));
-    const end = () => this.shutdown();
-    input.on("close", end);
-    input.on("end", end);
-    input.on("error", end);
-    out.on("error", end);
-  }
-
-  private receive(chunk: Buffer): void {
-    let start = 0;
-    for (let i = chunk.indexOf(0); i >= 0; i = chunk.indexOf(0, start)) {
-      this.chunks.push(chunk.subarray(start, i));
-      const text = Buffer.concat(this.chunks).toString("utf8");
-      this.chunks = [];
-      start = i + 1;
-      let msg: Message;
-      try {
-        msg = JSON.parse(text) as Message;
-      } catch {
-        continue;
-      }
-      this.dispatch(msg);
-    }
-    if (start < chunk.length) this.chunks.push(chunk.subarray(start));
-  }
-
-  private dispatch(msg: Message): void {
-    if (msg.id !== undefined) {
-      const p = this.pending.get(msg.id);
-      if (!p) return;
-      this.pending.delete(msg.id);
-      clearTimeout(p.timer);
-      if (msg.error) p.reject(new Error(msg.error.message));
-      else p.resolve(msg.result);
-    } else if (msg.method) {
-      try {
-        this.onEvent(msg.method, msg.params ?? {}, msg.sessionId);
-      } catch {
-        // one event that couldn't be read doesn't stop the others
-      }
-    }
-  }
-
-  send: CdpSend = <T = unknown>(method: string, params: object = {}, sessionId?: string, timeoutMs = 30_000): Promise<T> => {
-    if (this.closedFlag) return Promise.reject(new Error("The dx browser has closed."));
-    const id = ++this.id;
-    return new Promise<T>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(id);
-        reject(new Error(`The browser didn't answer ${method}.`));
-      }, timeoutMs);
-      timer.unref?.();
-      this.pending.set(id, { resolve: (v) => resolve(v as T), reject, timer });
-      this.out.write(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }) + "\0");
-    });
-  };
-
-  get closed(): boolean {
-    return this.closedFlag;
-  }
-
-  private shutdown(): void {
-    if (this.closedFlag) return;
-    this.closedFlag = true;
-    for (const p of this.pending.values()) {
-      clearTimeout(p.timer);
-      p.reject(new Error("The dx browser has closed."));
-    }
-    this.pending.clear();
-    this.onClose();
-  }
-}
+export type { CdpSend } from "@haithamexe/plainkit/cdp";
 
 // ------------------------------------------------------------------ from DevTools events to activity
 
@@ -862,9 +776,9 @@ export async function launchDxBrowser(options: DxBrowserOptions): Promise<DxBrow
   proc.stderr?.on("data", (c: string) => {
     said = (said + c).slice(-2000);
   });
-  const conn = new PipeConnection(proc.stdio[3] as Writable, proc.stdio[4] as Readable);
+  const conn = new CdpPipe(proc.stdio[3] as Writable, proc.stdio[4] as Readable, { closedMessage: "The dx browser has closed." });
   const recorder = new CdpRecorder({ targetFor: options.targetFor, onEvent: options.onEvent, ignore: options.ignore, intercept: options.intercept, send: conn.send });
-  conn.onEvent = (method, params, sessionId) => recorder.handle(method, params, sessionId);
+  conn.onAny((method, params, sessionId) => recorder.handle(method, params, sessionId));
 
   let markClosed: () => void = () => undefined;
   const closed = new Promise<void>((resolve) => (markClosed = resolve));
@@ -873,12 +787,12 @@ export async function launchDxBrowser(options: DxBrowserOptions): Promise<DxBrow
     exited = true;
     markClosed();
   });
-  conn.onClose = () => {
+  conn.onClose(() => {
     // The pipe closed: the browser is going. Make sure it's gone.
     setTimeout(() => {
       if (!exited) proc.kill();
     }, 3000).unref();
-  };
+  });
 
   // Ready when it answers; a browser that quits first was handed the address by one already open with this profile.
   // As long as the start itself may take: a browser's first start on a fresh machine is slow (CI took over 30 s).

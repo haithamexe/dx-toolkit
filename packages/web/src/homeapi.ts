@@ -74,11 +74,11 @@ async function envFacts(p: Project): Promise<ProjectFacts["env"]> {
   return value;
 }
 
-/** The newest `test` run of each project, from the run log: "<project>: 47 passed, 1 failed". */
+/** The newest `assay.test` run of each project, from the run log: "<project>: 47 passed, 1 failed". */
 function testsByProject(runs: RunRecord[]): Map<string, NonNullable<ProjectFacts["tests"]>> {
   const out = new Map<string, NonNullable<ProjectFacts["tests"]>>();
   for (const r of runs) {
-    if (r.tool !== "test" || !r.project) continue;
+    if (r.tool !== "assay.test" || !r.project) continue;
     const m = /(\d+) passed, (\d+) failed/.exec(r.detail ?? "");
     if (!m) continue;
     out.set(r.project, { ok: r.ok, passed: Number(m[1]), failed: Number(m[2]), at: r.at });
@@ -179,7 +179,7 @@ export async function homeView(): Promise<HomeView> {
     projects: projects.length,
     claudeConnected: await claudeConnected(),
     ranAnApp: servers.length > 0 || runs.some((r) => r.tool === "go"),
-    ranTests: runs.some((r) => r.tool === "test"),
+    ranTests: runs.some((r) => r.tool === "assay.test"),
   });
   const withItems = new Set(items.map((i) => i.dir.toLowerCase()));
   return {

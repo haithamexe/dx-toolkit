@@ -313,67 +313,6 @@ test("git: graph, status, staging by file and by block, and commit, only on know
   }
 });
 
-test("visual diffs: listed per known git project, images only by a captured hex commit and a capture name it has", async () => {
-  const { addToVisualIndex, readVisualIndex, visualFolder } = await import("@dx/core");
-  const repo = path.join(root, "visual-app");
-  fs.mkdirSync(repo);
-  const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, encoding: "utf8" });
-  git("init", "-q", "-b", "main");
-  git("config", "user.email", "octocat@example.com");
-  git("config", "user.name", "octocat");
-  git("config", "commit.gpgsign", "false");
-  fs.writeFileSync(path.join(repo, "index.html"), "<h1>Shop</h1>\n");
-  git("add", ".");
-  git("commit", "-q", "-m", "First page");
-  const head = git("rev-parse", "HEAD").trim();
-  const q = `dir=${encodeURIComponent(repo)}`;
-
-  const empty = await api(`/api/visual?${q}`);
-  assert.equal(empty.status, 200);
-  assert.deepEqual(empty.json.commits, []);
-  assert.equal(empty.json.target, undefined, "no dev server dx runs");
-  assert.equal((await api("/api/visual/capture", { method: "POST", body: { dir: repo } })).status, 409, "nothing to capture without a dev server dx runs");
-  assert.equal((await api(`/api/visual?dir=${encodeURIComponent(path.join(root, "nowhere"))}`)).status, 404, "only known projects");
-  assert.equal((await api(`/api/visual?dir=${encodeURIComponent(app)}`)).status, 400, "only git projects");
-
-  // A capture as captureVisual leaves it: a PNG per page under ~/.dx/visual, and the index.
-  const folder = visualFolder(repo);
-  fs.mkdirSync(path.join(folder, head), { recursive: true });
-  const png = Buffer.from("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da63f8cfc0f01f0005000201a1e5d1d60000000049454e44ae426082", "hex");
-  fs.writeFileSync(path.join(folder, head, "home@desktop.png"), png);
-  fs.writeFileSync(path.join(folder, "secret.txt"), "not an image");
-  const index = addToVisualIndex(readVisualIndex(repo), {
-    commit: head,
-    at: new Date().toISOString(),
-    captures: [{ name: "home@desktop", path: "/", viewport: "desktop", width: 1280, height: 800, changed: false, ratio: 0 }],
-    changed: false,
-  }).index;
-  fs.writeFileSync(path.join(folder, "index.json"), JSON.stringify(index));
-
-  const listed = (await api(`/api/visual?${q}`)).json;
-  assert.equal(listed.commits[0].commit, head);
-  assert.equal(listed.commits[0].captures[0].text, "Looks the same");
-  const image = await api(`/api/visual/image?${q}&commit=${head}&name=home@desktop`);
-  assert.equal(image.status, 200);
-  assert.equal(image.json.image, `data:image/png;base64,${png.toString("base64")}`);
-  const img = (extra: string) => api(`/api/visual/image?${q}&${extra}`).then((r) => r.status);
-  assert.equal(await img(`commit=HEAD&name=home@desktop`), 400, "a commit must be hex");
-  assert.equal(await img(`commit=--all&name=home@desktop`), 400);
-  assert.equal(await img(`commit=${head}&name=${encodeURIComponent("../secret.txt")}`), 400, "no paths");
-  assert.equal(await img(`commit=${head}&name=${encodeURIComponent("..\\..\\config.json")}`), 400, "no Windows paths either");
-  assert.equal(await img(`commit=${head}&name=cart@desktop`), 404, "only captures the commit has");
-  assert.equal(await img(`commit=${head}&name=home@desktop&kind=diff`), 404, "no diff for a page that didn't change");
-  assert.equal(await img(`commit=${head}&kind=thumb`), 404);
-  assert.equal(await img(`commit=${head}&name=home@desktop&kind=file`), 400);
-  assert.equal(await img(`commit=${"0".repeat(40)}&name=home@desktop`), 404, "a commit that wasn't captured");
-  assert.equal((await api(`/api/visual/image?dir=${encodeURIComponent(path.join(root, "nowhere"))}&commit=${head}&name=home@desktop`)).status, 404);
-
-  // The setting.
-  assert.equal((await api("/api/config", { method: "POST", body: { visualDiff: false } })).json.visualDiff, false);
-  assert.equal((await api(`/api/visual?${q}`)).json.on, false);
-  assert.equal((await api("/api/config", { method: "POST", body: { visualDiff: true } })).json.visualDiff, true);
-});
-
 test("ask Claude to fix: the error is looked up on the server, the patch is kept there and applied by id", async () => {
   // A git project whose dev server hits an error as it starts, and a fake claude first on PATH.
   const repo = path.join(root, "fix-app");

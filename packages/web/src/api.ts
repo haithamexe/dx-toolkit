@@ -28,7 +28,6 @@ import {
   fixDependencies,
   leaveNote,
   sessionLookup,
-  runTests,
   buildYearReview,
   buildYearStory,
   formatYearReview,
@@ -179,11 +178,6 @@ import {
   removeMock,
   setMockMode,
   updateMock,
-  describeCapture,
-  listVisual,
-  visualImageFile,
-  visualFolder,
-  VisualError,
   type ActivityType,
   type AiToolId,
   type DepsReport,
@@ -212,6 +206,7 @@ import { graphRoutes } from "./graphapi.js";
 import { autonomyRoutes } from "./autonomyapi.js";
 import { siteRoutes } from "./siteapi.js";
 import { searchRoutes } from "./searchapi.js";
+import { assayRoutes } from "./assayapi.js";
 import { addUrlProject, findUrlProject, isSiteDir, listUrlProjects, removeUrlProject, UrlProjectError } from "@dx/core";
 import { cleanCache, CacheError, listCaches } from "@dx/core";
 import { navRoutes } from "./navapi.js";
@@ -239,7 +234,6 @@ import { requestShutdown } from "./shutdown.js";
 import { aiLane, interruptAi } from "./ai.js";
 import { floppySnapshot } from "./floppysnap.js";
 import { floppySupported, readFloppyInfo, runFloppy } from "./floppy.js";
-import { noticeHead, requestCapture, sawHead, visualState } from "./visual.js";
 
 /** A request the page made, already parsed. */
 export interface ApiRequest {
@@ -612,13 +606,6 @@ const routes: Record<string, Handler> = {
     const c = await gitCall(() => resolveCommit(project.dir, String(req.query.get("hash") ?? "")));
     return { hash: c.hash, short: c.short, subject: c.subject };
   },
-  "POST /api/tests": (req) =>
-    runTests(knownProject(req.body.dir), {
-      match: typeof req.body.match === "string" && req.body.match ? req.body.match : undefined,
-      changed: req.body.changed === true,
-      coverage: req.body.coverage === true,
-      source: "web",
-    }),
   "GET /api/env": (req) => checkEnvAsync(knownProject(req.query.get("dir")).dir),
   // The Env page: every project's .env files and .gitignore, then one project in full.
   // Four projects at a time: it used to hold the whole dashboard (and the proxy to your dev servers) up for about 3 s.
@@ -784,8 +771,6 @@ const routes: Record<string, Handler> = {
   "GET /api/git/status": async (req) => {
     const project = gitProject(req.query.get("dir"));
     const status = await gitCall(() => gitStatus(project.dir));
-    // HEAD moved under a dev server dx runs (a commit in a terminal, a checkout): capture the new look.
-    noticeHead(project, status.head?.toLowerCase());
     return status;
   },
   "GET /api/git/diff": (req) =>
@@ -819,39 +804,9 @@ const routes: Record<string, Handler> = {
       const c = await gitCall(() => gitCommitChanges(project.dir, String(req.body.message ?? ""), { amend }));
       recordRun("git", true, `${project.name}: ${amend ? "amended" : "committed"} ${c.short} ${c.subject}`, "web", { project: project.name });
       await recordGitChange(project, amend ? "amend" : "commit", `${amend ? "Amended" : "Committed"} ${c.short}: ${c.subject}`, Date.now() - 5000);
-      // The visual diff, in the background: the commit is answered first, whatever the capture does.
-      sawHead(project.dir, c.hash.toLowerCase());
-      const visual = requestCapture(project, "commit");
-      return { ...c, visual: visual.started || visual.queued ? "capturing" : undefined };
+      return c;
     } catch (err) {
       recordRun("git", false, `${project.name}: ${amend ? "amend" : "commit"} failed`, "web", { project: project.name });
-      throw err;
-    }
-  },
-  // Visual diffs: screenshots of a project's pages per commit, under ~/.dx/visual. An image is named
-  // by a known project, a hex commit the index has and a capture name that commit has: the file's
-  // path is built in core (visualImageFile), never taken from the request. Captures load only the
-  // dev server dx runs for that project, on this computer.
-  "GET /api/visual": (req) => {
-    const project = gitProject(req.query.get("dir"));
-    const commits = listVisual(project.dir).map((c) => ({ ...c, captures: c.captures.map((x) => ({ ...x, text: describeCapture(x) })) }));
-    return { ...visualState(project.dir), folder: visualFolder(project.dir), commits };
-  },
-  "POST /api/visual/capture": (req) => {
-    const project = gitProject(req.body.dir);
-    const r = requestCapture(project, "manual", "web", { force: true });
-    if (!r.started && !r.queued) throw new HttpError(409, r.reason ?? "Couldn't start a capture.");
-    return { ...r, ...visualState(project.dir) };
-  },
-  "GET /api/visual/image": (req) => {
-    const project = gitProject(req.query.get("dir"));
-    try {
-      const file = visualImageFile(project.dir, req.query.get("commit"), req.query.get("name"), req.query.get("kind") ?? "shot");
-      const data = fs.readFileSync(file);
-      if (data.length > 16 * 1024 * 1024) throw new HttpError(413, "That image is too large to show.");
-      return { image: `data:image/png;base64,${data.toString("base64")}` };
-    } catch (err) {
-      if (err instanceof VisualError) throw new HttpError(err.status, err.message);
       throw err;
     }
   },
@@ -1390,7 +1345,6 @@ const routes: Record<string, Handler> = {
     if (typeof req.body.agentAlerts === "boolean") config.agentAlerts = req.body.agentAlerts;
     if (typeof req.body.osNotifications === "boolean") config.osNotifications = req.body.osNotifications;
     if (typeof req.body.localhostRecording === "boolean") config.localhostRecording = req.body.localhostRecording;
-    if (typeof req.body.visualDiff === "boolean") config.visualDiff = req.body.visualDiff;
     if (req.body.activityDays !== undefined) config.activityDays = clampInt(req.body.activityDays, 1, 365, config.activityDays ?? 7);
     if (req.body.activityMaxMB !== undefined) config.activityMaxMB = clampInt(req.body.activityMaxMB, 50, 100_000, config.activityMaxMB ?? 500);
     saveConfig(config);
@@ -1441,7 +1395,7 @@ export function mergeRoutes(tables: Record<string, Record<string, Handler>>): Re
 let allRoutes: Record<string, Handler> | undefined;
 /** All of the dashboard's API routes, built once. */
 export function apiRoutes(): Record<string, Handler> {
-  return (allRoutes ??= mergeRoutes({ routes, labRoutes, chaosRoutes, dataRoutes, phoneRoutes, teamRoutes, toolRoutes, stateRoutes, agentsRoutes, devToolsRoutes, navRoutes, homeRoutes, changesRoutes, facetRoutes, graphRoutes, autonomyRoutes, siteRoutes, searchRoutes }));
+  return (allRoutes ??= mergeRoutes({ routes, labRoutes, chaosRoutes, dataRoutes, phoneRoutes, teamRoutes, toolRoutes, stateRoutes, agentsRoutes, devToolsRoutes, navRoutes, homeRoutes, changesRoutes, facetRoutes, graphRoutes, autonomyRoutes, siteRoutes, searchRoutes, assayRoutes }));
 }
 
 export async function handleApi(req: ApiRequest): Promise<unknown> {

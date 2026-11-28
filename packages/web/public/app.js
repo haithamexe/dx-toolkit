@@ -723,7 +723,7 @@ function pref(key, fallback) {
 }
 
 /** The page's preferences that go along in a dx state file (none holds a path); core's STATE_PAGE_PREFS checks them again. */
-const STATE_PAGE_PREFS = ["theme", "detailMode", "aiLane", "toolAgent", "toolModel", "toolEffort", "gitTab", "chaosTab", "labTab", "activityView", "activitySince", "activityWho", "cleanupDays", "journalDays", "summaryDays", "summaryGithub", "visualView", "gremlinActions", "gremlinPath", "localePaths", "localeRtl"];
+const STATE_PAGE_PREFS = ["theme", "detailMode", "aiLane", "toolAgent", "toolModel", "toolEffort", "gitTab", "chaosTab", "labTab", "activityView", "activitySince", "activityWho", "cleanupDays", "journalDays", "summaryDays", "summaryGithub"];
 
 function setPref(key, value) {
   try {
@@ -1791,6 +1791,70 @@ function overviewPage(root) {
 
 // ------------------------------------------------------------------ Home
 
+// ------------------------------------------------------------------ Checks by Assay
+
+/*
+ * dx runs a project; checking it (tests, how pages look and behave, the security pass, random
+ * clicking, trying an upgrade) is Assay's job. These helpers hand a check to Assay through the
+ * dashboard (POST /api/assay/run) and follow the job. What Assay says a person has to allow
+ * (`assay allow-run …`) is shown as a command to copy, never run from here.
+ */
+
+/** Takes a project's "Checks by Assay" tab (Break it) in view, where the install card and every result live. */
+function openAssayTab(dir) {
+  setPref("project", dir);
+  setPref("chaosTab", "assay");
+  if (location.hash.startsWith("#/chaos")) route();
+  else location.hash = "#/chaos";
+}
+
+/** What a finished Assay job says went wrong, as { message, fixes } (for problemBlock and inlineProblem); null when there is an answer. */
+function assayProblem(job) {
+  const r = job.result;
+  if (job.error) return { message: job.error };
+  if (job.phase === "stopped") return { message: "Stopped before Assay finished." };
+  if (!r) return { message: "Assay gave no answer." };
+  if (r.missing) return { message: r.text || "Assay isn't installed.", fixes: [{ label: "How to get Assay", go: "#/chaos" }] };
+  if (r.needs) return { message: `${r.needs.why} A person has to allow it, once, in a terminal. dx never runs this for you.`, fixes: [{ label: `Copy: ${r.needs.command}`, command: r.needs.command }] };
+  if (r.timedOut) return { message: "Assay didn't finish in time." };
+  if (!r.json) return { message: r.text || "Assay gave no answer." };
+  return null;
+}
+
+/** Starts one Assay check for a project and resolves with the finished job; `onStep` sees each poll. Throws when it can't start. */
+async function assayRun(dir, check, input = {}, onStep) {
+  let job = await api("/api/assay/run", { method: "POST", body: { dir, check, ...input } });
+  while (!job.finishedAt) {
+    onStep?.(job);
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    job = await api(`/api/assay/job?id=${encodeURIComponent(job.id)}`);
+  }
+  return job;
+}
+
+/**
+ * Runs the project's tests through Assay for a button (`morph`): { navigated } when Assay isn't installed (it opens the tab with the
+ * install card instead), the finished job otherwise. A refusal or a failure to run throws, carrying its problem for the button to show.
+ */
+async function assayTestRun(dir, input = {}) {
+  const found = await api(`/api/assay?dir=${encodeURIComponent(dir)}`);
+  if (!found.status.installed) {
+    openAssayTab(dir);
+    return { navigated: true };
+  }
+  const job = await assayRun(dir, "test", input);
+  const problem = assayProblem(job);
+  if (problem) throw Object.assign(new Error(problem.message), { problem });
+  return job;
+}
+
+/** What a button says after a test run through Assay. */
+function assayTestWords(r) {
+  if (r.navigated) return "Opening…";
+  const j = r.result.json;
+  return j.ok ? `✓ ${j.passed ?? 0} pass` : { text: `${j.failed ?? "Some"} failed`, tone: "bad" };
+}
+
 /** Presses an item's or a chip's action: a page to go to, or a call the button itself shows the progress and result of. */
 async function runAttentionAction(button, action, then) {
   if (action.go) {
@@ -1801,9 +1865,12 @@ async function runAttentionAction(button, action, then) {
   const doneWords = {
     push: () => "✓ Pushed",
     fix: () => "✓ Fixed",
-    tests: (r) => (r?.ok ? `✓ ${r.passed} pass` : { text: `${r?.failed ?? "Some"} failed`, tone: "bad" }),
+    tests: assayTestWords,
   };
-  const result = await morph(button, () => api(action.post.path, { method: "POST", body: action.post.body }), {
+  // The tests are Assay's: the call starts its job and the button follows it to the end.
+  const path = action.post.path;
+  const run = action.after === "tests" && (path === "/api/assay/run" || path === "/api/tests") ? () => assayTestRun(action.post.body?.dir) : () => api(path, { method: "POST", body: action.post.body });
+  const result = await morph(button, run, {
     busy: busyWords[action.after] ?? "Working…",
     done: doneWords[action.after] ?? (() => "✓ Done"),
   });
@@ -2085,8 +2152,8 @@ function projectChunks(dir) {
             h(
               "span",
               { class: "chunk-row-end" },
-              s.health.tests ? h("span", { class: s.health.tests.ok ? "ok-text" : "bad-text" }, s.health.tests.ok ? `${s.health.tests.passed} pass` : `${s.health.tests.failed} failing of ${s.health.tests.passed + s.health.tests.failed}`) : h("span", { class: "dim" }, "not run through dx"),
-              act("Run", () => call("/api/tests", {}), { busy: "Running…", done: (r) => (r?.ok ? `✓ ${r.passed} pass` : { text: `${r?.failed ?? "Some"} failed`, tone: "bad" }) }, { small: true, kind: "ghost" }),
+              s.health.tests ? h("span", { class: s.health.tests.ok ? "ok-text" : "bad-text" }, s.health.tests.ok ? `${s.health.tests.passed} pass` : `${s.health.tests.failed} failing of ${s.health.tests.passed + s.health.tests.failed}`) : h("span", { class: "dim" }, "not run through Assay"),
+              act("Run", () => assayTestRun(dir), { busy: "Running…", done: assayTestWords }, { small: true, kind: "ghost", title: "Runs the project's tests with Assay" }),
             ),
           ),
           h("div", { class: "chunk-row" }, h("span", null, "Secrets"), s.health.secrets === "ok" ? h("span", { class: "ok-text" }, ".env kept out of git") : h("a", { href: `#/env?dir=${encodeURIComponent(dir)}`, class: "bad-text" }, s.health.secrets === "committed" ? ".env is committed" : ".env isn't ignored")),
@@ -2380,7 +2447,6 @@ function projectsPage(root, { only } = {}) {
   const errorPanels = new Map(); // dir -> { el, dir, sig }
   const pageChecks = new Map(); // dir -> what the headless browser saw last time
   const envChecks = new Map(); // dir -> the last .env check
-  const testRuns = new Map(); // dir -> the last test run
   const openTraffic = new Set(JSON.parse(pref("openTraffic", "[]")));
   const openPhone = new Set(JSON.parse(pref("openPhone", "[]")));
   const phonePanels = new Map();
@@ -2702,7 +2768,6 @@ function projectsPage(root, { only } = {}) {
         btn(only ? "Terminal" : null, (e) => open(e.currentTarget, p, "shell"), { iconName: "terminal", small: true, name: `Open ${p.name} in a terminal`, title: "Open a terminal in this project's folder" }),
         moreMenu(p),
       ),
-      testRuns.has(p.dir.toLowerCase()) ? testPanel(p, testRuns.get(p.dir.toLowerCase())) : null,
       envChecks.has(p.dir.toLowerCase()) ? envPanel(p, envChecks.get(p.dir.toLowerCase())) : null,
     );
   }
@@ -2719,57 +2784,20 @@ function projectsPage(root, { only } = {}) {
     }
   }
 
+  /** Starts the project's tests with Assay and shows them where Assay's answers live: Break it, Checks by Assay. */
   async function runTestsOf(p, coverage = false) {
-    const key = p.dir.toLowerCase();
-    testRuns.set(key, { running: true });
-    renderList();
     try {
-      testRuns.set(key, await api("/api/tests", { method: "POST", body: { dir: p.dir, coverage } }));
+      const found = await api(`/api/assay?dir=${encodeURIComponent(p.dir)}`);
+      if (found.status.installed) {
+        await api("/api/assay/run", { method: "POST", body: { dir: p.dir, check: "test", coverage } }).catch((err) => {
+          if (!/already running/.test(err.message)) throw err;
+        });
+      }
     } catch (err) {
-      testRuns.delete(key);
       toast(err.message, "error");
+      return;
     }
-    renderList();
-  }
-
-  /** How much of the code the tests ran, and the files that ran least. */
-  function coveragePanel(r) {
-    if (!r.coverage) return r.coverageNote ? h("p", { class: "dev-errors-empty", role: "status" }, icon("warn"), `No coverage: ${r.coverageNote}`) : null;
-    const k = r.coverage;
-    const bits = [`lines ${k.lines}%`, k.statements !== undefined && `statements ${k.statements}%`, k.functions !== undefined && `functions ${k.functions}%`, k.branches !== undefined && `branches ${k.branches}%`].filter(Boolean);
-    const low = k.files.filter((f) => f.lines < 100).slice(0, 8);
-    return h(
-      "div",
-      { class: "coverage" },
-      h("p", { class: "dev-errors-empty" }, icon(k.lines >= 80 ? "check" : "warn"), h("strong", null, "Coverage "), `${bits.join(", ")} across ${plural(k.fileCount, "file")}`),
-      low.length ? h("ul", { class: "tool-bars" }, low.map((f) => h("li", null, h("span", { class: "tool-bar-label mono" }, f.file), h("span", { class: "tool-bar-track" }, h("span", { class: `tool-bar${f.lines < 50 ? " tool-bar-warn" : ""}`, style: { width: `${f.lines}%` } })), h("span", { class: "tool-bar-value" }, `${f.lines}%`)))) : null,
-      k.note ? h("p", { class: "field-hint" }, k.note) : null,
-    );
-  }
-
-  /** A test run under a project's row: each failure with where it is and expected against actual. */
-  function testPanel(p, r) {
-    const close = btn("Close", () => (testRuns.delete(p.dir.toLowerCase()), renderList()), { iconName: "x", small: true, kind: "ghost", name: "Close the test results" });
-    if (r.running) return h("div", { class: "project-panel" }, h("div", { class: "page-check-head" }, h("p", { class: "dev-errors-empty", role: "status" }, h("span", { class: "spinner", "aria-hidden": "true" }), `Running ${p.name}'s tests…`)));
-    const summary = `${r.passed} passed, ${r.failed} failed${r.skipped ? `, ${r.skipped} skipped` : ""} in ${(r.ms / 1000).toFixed(1)}s (${r.framework})`;
-    const items = r.failures.map((f) => {
-      const where = f.file ? `${f.file}${f.line ? `:${f.line}` : ""}` : null;
-      return h(
-        "li",
-        { class: "dev-error" },
-        h("div", { class: "dev-error-head" }, h("span", { class: "badge badge-danger" }, "Failed"), h("strong", { class: "dev-error-message" }, f.name)),
-        where ? btn(where, (ev) => busy(ev.currentTarget, "Opening…", async () => ((await api("/api/open-file", { method: "POST", body: { dir: p.dir, file: f.file, line: f.line } })).message)), { small: true, kind: "ghost", iconName: "code" }) : null,
-        h("pre", { class: "log-snippet" }, [f.message, f.expected !== undefined || f.actual !== undefined ? `expected: ${f.expected ?? "?"}\nactual:   ${f.actual ?? "?"}` : null].filter(Boolean).join("\n\n")),
-      );
-    });
-    return h(
-      "div",
-      { class: "project-panel", "aria-live": "polite" },
-      h("div", { class: "page-check-head" }, h("p", { class: "dev-errors-empty" }, icon(r.ok ? "check" : "warn"), r.error && !r.failures.length ? `${summary}. ${r.error}` : summary), close),
-      items.length ? h("ul", { class: "dev-error-list" }, items) : null,
-      coveragePanel(r),
-      !r.ok && !items.length && r.outputTail.length ? h("pre", { class: "log-snippet" }, r.outputTail.slice(-20).join("\n")) : null,
-    );
+    openAssayTab(p.dir);
   }
 
   async function checkEnvOf(p) {
@@ -2853,8 +2881,8 @@ function projectsPage(root, { only } = {}) {
         item("Run in a terminal window", "terminal", () => open(null, p, "terminal"), !p.devCommand),
         item("Show in folder", "folder", () => open(null, p, "folder")),
         item(p.session?.note ? "Change the note…" : "Leave a note…", "journal", () => leaveNote(p)),
-        item("Run tests", "check", () => runTestsOf(p)),
-        item("Run tests with coverage", "check", () => runTestsOf(p, true)),
+        item("Run tests with Assay", "check", () => runTestsOf(p)),
+        item("Run tests with Assay and coverage", "check", () => runTestsOf(p, true)),
         item("Check .env and secrets", "deps", () => checkEnvOf(p)),
         item("Set up Claude to use dx", "ai", () => claudeSetup(p, false)),
         item("Undo the Claude setup", "ai", () => claudeSetup(p, true)),
@@ -4192,14 +4220,12 @@ function dataPage(root) {
 
 const CHAOS_TABS = [
   ["chaos", "Chaos mode"],
-  ["gremlins", "Click everything"],
+  ["assay", "Checks by Assay"],
   ["clock", "Another date"],
   ["phone", "Slow phone"],
   ["languages", "Long text"],
   ["env", "Missing .env values"],
-  ["behaviour", "Compare versions"],
   ["graveyard", "Unused code"],
-  ["security", "Security"],
 ];
 const FINDING_KIND = { blank: "Blank page", uncaught: "Uncaught error", stuck: "Stuck loading", double: "Sent twice", server: "Server error", exception: "Exception", console: "Console error", network: "Request failed", overlay: "Error overlay" };
 const VERDICT = {
@@ -4222,8 +4248,8 @@ const CLOCK_PRESETS = [
 
 function chaosPage(root) {
   let dir = currentProject();
-  // On a website: Chaos mode and the weak phone. The date, long text, missing .env values, comparing versions, unused code,
-  // security and clicking everything run against the app on this computer, from its code.
+  // On a website: Chaos mode and the weak phone. The date, long text, missing .env values, unused code and
+  // the checks by Assay run against the app on this computer, from its code.
   const chaosTabs = isWebsite(dir) ? CHAOS_TABS.filter(([t]) => t === "chaos" || t === "phone") : CHAOS_TABS;
   let tab = pref("chaosTab", "chaos");
   if (!chaosTabs.some(([t]) => t === tab)) tab = "chaos";
@@ -4274,7 +4300,7 @@ function chaosPage(root) {
   function draw() {
     clearTimeout(timer);
     if (!state) return;
-    ({ chaos: chaosTab, gremlins: gremlinsTab, clock: clockTab, phone: phoneTab, languages: languagesTab, env: envTab, behaviour: behaviourTab, graveyard: graveyardTab, security: securityTab })[tab]();
+    ({ chaos: chaosTab, assay: assayTab, clock: clockTab, phone: phoneTab, languages: languagesTab, env: envTab, graveyard: graveyardTab })[tab]();
   }
 
   async function save(patch, said) {
@@ -4439,8 +4465,7 @@ function chaosPage(root) {
     };
     const follow = async (job) => {
       show(job);
-      // The tab a kind of run is shown on (Security runs "attack", Languages runs "locale").
-      if (!job || job.finishedAt || stopped || tab !== ({ attack: "security", locale: "languages" }[kind] ?? kind)) return;
+      if (!job || job.finishedAt || stopped || tab !== kind) return;
       timer = setTimeout(async () => {
         try {
           const next = await api(`/api/chaos/job?id=${encodeURIComponent(job.id)}`);
@@ -4462,54 +4487,247 @@ function chaosPage(root) {
     draw();
   }
 
-  // ---------------------------------------------------------------- Gremlins
+  // ---------------------------------------------------------------- Checks by Assay
 
-  function gremlinsTab() {
-    const path = h("input", { class: "input mono", value: pref("gremlinPath", "/"), placeholder: "/" });
-    const actions = h("input", { class: "input lab-status", type: "number", min: "5", max: "300", value: pref("gremlinActions", "40") });
-    const seed = h("input", { class: "input lab-status mono", type: "number", placeholder: "new" });
-    const bold = h("input", { type: "checkbox" });
-    const phone = h("input", { type: "checkbox", checked: !!state.config.phone });
-    const job = jobView("gremlins", gremlinResult);
-    fill(holder, 
-      h(
-        "div",
-        { class: "card card-pad section" },
-        h("p", { class: "dim" }, "Clicks and types at random, like an impatient person. Only on this computer."),
-        h(
-          "div",
-          { class: "lab-grid" },
-          field("Start at", path, "A path on the project's dev server"),
-          field("Actions", actions, "5 to 300"),
-          field("Seed", seed, "Empty for a new run; the same seed does the same things"),
-        ),
-        h("label", { class: "check" }, bold, "Also click delete, sign out, reset and other controls that look destructive"),
-        h("label", { class: "check" }, phone, "As a cheap phone on 3G"),
-        h(
-          "div",
-          { class: "toolbar" },
-          btn("Let them loose", (ev) => {
-            setPref("gremlinPath", path.value);
-            setPref("gremlinActions", actions.value);
-            start("gremlins", "/api/chaos/gremlins", { path: path.value || "/", actions: Number(actions.value), seed: seed.value ? Number(seed.value) : undefined, bold: bold.checked, phone: phone.checked }, ev.currentTarget);
-          }, { kind: "primary", iconName: "play" }),
-        ),
-      ),
-      job.el,
+  const ASSAY_CARDS = [
+    { check: "test", title: "Tests", about: "Runs the project's own tests and says which fail, where and why.", run: "Run the tests" },
+    { check: "look", title: "Pages", about: "Opens the pages in a real browser at the start and the end of this branch and reports what is new: layout, contrast, accessibility, errors, speed, calls, text no translation has.", run: "Look at the pages" },
+    { check: "attack", title: "Security", about: "Tries the usual weaknesses on the app while it runs: security headers, cookies, CORS, script that comes back in the address, error pages. dx starts the dev server if it isn't running and hands over the calls it recorded.", run: "Attack my app" },
+    { check: "gremlins", title: "Click everything", about: "A browser clicks and types nonsense through the running app, like an impatient person, and keeps the steps that broke it. Only on this computer.", run: "Let them loose" },
+    { check: "try", title: "Try an upgrade", about: "Installs a new version of one package in a throwaway copy and says what breaks or changes: type check, build, tests and pages, before and after.", run: "Try it" },
+  ];
+  let assayGen = 0;
+
+  async function assayTab() {
+    const gen = ++assayGen;
+    const alive = () => gen === assayGen && !stopped && tab === "assay";
+    fill(holder, loadingView("Looking for Assay…"));
+    let a;
+    try {
+      a = await api(`/api/assay?${q()}`);
+    } catch (err) {
+      if (alive()) fill(holder, errorView(err, load));
+      return;
+    }
+    if (!alive()) return;
+    const ready = a.status.installed;
+    fill(holder, ready ? null : assayInstall(a.status), ASSAY_CARDS.map((def) => assayCard(def, a.latest?.[def.check], ready, alive)));
+  }
+
+  /** Assay isn't on this computer: how to get it, said once at the top. */
+  function assayInstall(status) {
+    return h(
+      "div",
+      { class: "card card-pad section" },
+      h("strong", null, "Assay isn't installed"),
+      h("p", { class: "dim" }, "dx runs a project and works on it. Checking it is Assay's job, a separate tool you install once. Assay asks for your permission, once per project, in a terminal, before it runs a project's own code; dx never turns that on for you."),
+      status.install.map((cmd) => h("div", { class: "assay-cmd" }, h("code", { class: "mono" }, cmd), copyButton(cmd))),
+      h("div", { class: "toolbar" }, h("a", { class: "btn btn-sm", href: status.installUrl, target: "_blank", rel: "noopener" }, icon("external"), "Assay on GitHub")),
+      h("p", { class: "field-hint" }, "Installed but not found? Set ASSAY_BIN to the path of the assay command."),
     );
   }
 
-  function gremlinResult(run) {
-    const head = h("p", { class: "dim" }, `#${run.seed} · ${plural(run.actions, "action")} · ${plural(run.pages.length, "page")} · ${Math.round(run.ms / 1000)} s${run.skipped.length ? ` · left alone: ${run.skipped.slice(0, 5).join(", ")}${run.skipped.length > 5 ? "…" : ""}` : ""}`);
-    if (!run.findings.length) return h("div", { class: "section" }, head, h("div", { class: "card" }, stateView("The gremlins found nothing", "No exceptions, console errors, server errors, failed calls or blank pages. Try more actions, another seed, or turn Chaos mode on.")));
-    return h(
-      "div",
-      { class: "section" },
-      head,
+  /** One check: what it does, the few things worth choosing, one Run button, then its answer. */
+  function assayCard(def, latest, ready, alive) {
+    const check = def.check;
+    const out = h("div", { class: "section", "aria-live": "polite" });
+    const input = (opts) => h("input", { class: "input", ...opts });
+    const tried = check === "try" ? (() => { try { return JSON.parse(pref("assayTry", "") || "{}"); } catch { return {}; } })() : {};
+    if (check === "try") setPref("assayTry", "");
+    const el = {
+      match: input({ class: "input mono", placeholder: "all tests" }),
+      coverage: h("input", { type: "checkbox" }),
+      here: h("input", { type: "checkbox", checked: true }),
+      range: input({ class: "input mono", placeholder: "this branch since it left main" }),
+      pages: input({ class: "input mono", placeholder: "the pages in the project, or /, /cart" }),
+      start: input({ class: "input mono", value: "/", placeholder: "/" }),
+      actions: input({ class: "input lab-status", type: "number", min: "5", max: "500", value: "40" }),
+      seed: input({ class: "input lab-status mono", type: "number", placeholder: "new" }),
+      pkg: input({ class: "input mono", value: tried.package ?? "", placeholder: "react" }),
+      version: input({ class: "input mono", value: tried.version ?? "", placeholder: "latest" }),
+    };
+    const paths = () => el.pages.value.split(",").map((s) => s.trim()).filter(Boolean);
+    const controls = {
+      test: () => [
+        h("div", { class: "lab-grid" }, field("Only tests named", el.match, "Part of a test's name")),
+        h("label", { class: "check" }, el.coverage, "Also measure how much of the code the tests run"),
+        h("label", { class: "check" }, el.here, "In my working folder, with the changes not committed yet (Assay asks you to allow that once, in a terminal)"),
+      ],
+      look: () => [h("div", { class: "lab-grid" }, field("Range", el.range, "A commit, or A..B"), field("Pages", el.pages, "Paths, separated by commas"))],
+      attack: () => [],
+      gremlins: () => [h("div", { class: "lab-grid" }, field("Start at", el.start, "A path on the app"), field("Actions", el.actions, "5 to 500"), field("Seed", el.seed, "Empty for a new run; the same seed does the same things"))],
+      try: () => [h("div", { class: "lab-grid" }, field("Package", el.pkg, "One the project depends on"), field("Version", el.version, "A number like 19, or a tag; empty for the latest"))],
+    }[check]();
+    const body = () => {
+      if (check === "test") return { match: el.match.value.trim() || undefined, coverage: el.coverage.checked, here: el.here.checked };
+      if (check === "look") return { range: el.range.value.trim() || undefined, pages: paths().length ? paths() : undefined };
+      if (check === "gremlins") return { pages: [el.start.value.trim() || "/"], actions: Number(el.actions.value) || 40, seed: el.seed.value ? Number(el.seed.value) : undefined };
+      if (check === "try") {
+        if (!el.pkg.value.trim()) throw new Error("Which package? For example react.");
+        return { package: el.pkg.value.trim(), version: el.version.value.trim() || undefined };
+      }
+      return {};
+    };
+
+    const progress = (job) =>
       h(
-        "ul",
-        { class: "card chaos-findings" },
-        run.findings.map((f) =>
+        "div",
+        { class: "card card-pad assay-progress", role: "status" },
+        h("span", { class: "spinner", "aria-hidden": "true" }),
+        h("span", null, job.step || "Working…"),
+        btn("Stop", (ev) => busy(ev.currentTarget, "Stopping…", () => api("/api/assay/job/stop", { method: "POST", body: { id: job.id } })), { small: true, kind: "danger-ghost", iconName: "stop" }),
+      );
+    const show = (job) => fill(out, job.finishedAt ? assayResult(check, job) : progress(job));
+    /** Follows a job until it has finished; gives up quietly when the tab has been left. */
+    const follow = async (job) => {
+      show(job);
+      while (!job.finishedAt) {
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        if (!alive()) return job;
+        job = await api(`/api/assay/job?id=${encodeURIComponent(job.id)}`);
+        show(job);
+      }
+      return job;
+    };
+
+    const run = btn(
+      def.run,
+      (ev) =>
+        morph(
+          ev.currentTarget,
+          async () => {
+            const job = await follow(await api("/api/assay/run", { method: "POST", body: { dir, check, ...body() } }));
+            const problem = job.finishedAt ? assayProblem(job) : null;
+            if (problem) throw Object.assign(new Error(problem.message), { problem });
+            return job;
+          },
+          { busy: "Running…", done: (job) => { const o = assayOutcome(check, job.result?.json); return { text: o.bad ? o.short : `✓ ${o.short}`, tone: o.bad ? "bad" : undefined }; } },
+        ),
+      { kind: "primary", iconName: "play", disabled: !ready, title: ready ? undefined : "Assay isn't installed: how to get it is at the top of this page" },
+    );
+
+    if (latest) {
+      if (latest.finishedAt) show(latest);
+      else {
+        // A run started elsewhere (a menu, Home) is still going: follow it, and keep the button off until it ends.
+        run.disabled = true;
+        follow(latest).then((job) => (run.disabled = !ready || !job.finishedAt), (err) => fill(out, errorView(err)));
+      }
+    }
+    return h("div", { class: "card card-pad section" }, h("div", { class: "section-head" }, h("strong", null, def.title)), h("p", { class: "dim" }, def.about), controls, h("div", { class: "toolbar" }, run), out);
+  }
+
+  /** The one-line outcome of a finished check: `text` for the head of its answer, `short` for the button; `bad` when something needs a look. */
+  function assayOutcome(check, j = {}) {
+    const n = (v) => (Array.isArray(v) ? v.length : 0);
+    if (check === "test") return j.ok ? { text: `Tests pass: ${plural(j.passed ?? 0, "test")}`, short: `${j.passed ?? 0} pass`, bad: false } : { text: `${j.failed ?? "Some"} failing${j.passed != null && j.failed != null ? ` of ${j.passed + j.failed}` : ""}`, short: `${j.failed ?? "Some"} failed`, bad: true };
+    if (check === "look") {
+      if (!j.look?.ran) return { text: j.look?.reason || "The pages weren't opened", short: "Not opened", bad: false };
+      const c = n(j.findings);
+      return c ? { text: `${plural(c, "problem")} new at the end of the range`, short: `${c} new`, bad: true } : { text: "Nothing new at the end of the range", short: "Nothing new", bad: false };
+    }
+    if (check === "attack") {
+      const c = n(j.findings);
+      return c ? { text: `${plural(c, "weakness", "weaknesses")} found`, short: `${c} found`, bad: true } : { text: "Nothing serious found", short: "Nothing serious", bad: false };
+    }
+    if (check === "gremlins") {
+      const c = n(j.findings);
+      return c ? { text: `The gremlins broke it ${plural(c, "way")}`, short: `${c} found`, bad: true } : { text: "The gremlins found nothing", short: "Nothing found", bad: false };
+    }
+    const words = { breaks: ["Breaks something", true], changes: ["Changes how it looks or behaves", true], same: ["Nothing changed that Assay can see", false], unclear: ["Couldn't be compared", false] }[j.verdict] ?? ["Done", false];
+    return { text: `${j.target?.name ?? "The package"} ${j.target?.from ?? "?"} → ${j.target?.to ?? "?"}: ${words[0]}`, short: words[0].split(" ").slice(0, 2).join(" "), bad: words[1] };
+  }
+
+  /** A finished check's answer: its headline and findings (Visual), or exactly what Assay answered (Raw). */
+  function assayResult(check, job) {
+    const problem = assayProblem(job);
+    if (problem) return problemBlock(problem);
+    const j = job.result.json;
+    const o = assayOutcome(check, j);
+    const head = h("div", { class: "section-head" }, h("div", null, h("span", { class: `badge ${o.bad ? "badge-danger" : "badge-ok"}` }, o.bad ? "Needs a look" : "Fine"), " ", h("strong", null, o.text)), h("span", { class: "dim" }, relativeTime(Date.parse(job.finishedAt))));
+    return liveDetail((mode) => (mode === "raw" ? bodyBlock("What Assay answered", JSON.stringify(j, null, 2), "application/json")(mode) : [head, ...assayBody(check, j)]));
+  }
+
+  /** A file of the project, with its line, as a button that opens it in the editor. */
+  function assayFile(file, line) {
+    return btn(line ? `${file}:${line}` : file, (ev) => busy(ev.currentTarget, "Opening…", async () => (await api("/api/open-file", { method: "POST", body: { dir, file, line: line ?? 1 } })).message), { small: true, kind: "ghost", iconName: "code", title: "Open in your editor", name: `Open ${file} in editor` });
+  }
+
+  /** The first five rows of a list, the rest behind "Show N more". */
+  function assayFold(items, cls) {
+    if (!items.length) return null;
+    return h("div", { class: "section" }, h("ul", { class: cls }, items.slice(0, 5)), items.length > 5 ? h("details", null, h("summary", null, `Show ${items.length - 5} more`), h("ul", { class: cls }, items.slice(5))) : null);
+  }
+
+  function assayStep(s) {
+    const target = (t) => (String(t).startsWith("text=") ? `“${String(t).slice(5)}”` : t);
+    if (s.type !== undefined) return `type ${JSON.stringify(s.type.length > 30 ? `${s.type.slice(0, 30)}…` : s.type)} into ${target(s.into ?? "")}`;
+    if (s.click) return `${s.double ? "double-click" : "click"} ${target(s.click)}`;
+    if (s.press) return `press ${s.press}`;
+    if (s.back) return "go back";
+    if (s.goto) return `go to ${s.goto}`;
+    return "wait";
+  }
+
+  function assayBody(check, j) {
+    const rows = (list, row) => assayFold((list ?? []).map(row), "card chaos-findings");
+    const sev = { high: ["badge-danger", "Serious"], medium: ["badge-warn", "Worth fixing"], low: ["", "Minor"] };
+    if (check === "test") {
+      const failures = (j.failures ?? []).map((f) =>
+        h(
+          "li",
+          { class: "dev-error" },
+          h("div", { class: "dev-error-head" }, h("span", { class: "badge badge-danger" }, "Failed"), h("strong", { class: "dev-error-message" }, f.name)),
+          f.file ? assayFile(f.file, f.line) : null,
+          h("pre", { class: "log-snippet" }, [f.message, f.expected !== undefined || f.actual !== undefined ? `expected: ${f.expected ?? "?"}\nactual:   ${f.actual ?? "?"}` : null].filter(Boolean).join("\n\n")),
+        ),
+      );
+      const k = j.coverage;
+      const low = k ? (k.files ?? []).filter((f) => f.lines < 100).slice(0, 8) : [];
+      return [
+        h("p", { class: "dim" }, `${j.passed ?? "?"} passed, ${j.failed ?? "?"} failed${j.skipped ? `, ${j.skipped} skipped` : ""} in ${j.secs}s · ${j.command}${j.where === "here" ? " · in your working folder" : " · a clean copy of the last commit"}`),
+        assayFold(failures, "dev-error-list"),
+        !j.ok && !failures.length && j.outputTail?.length ? h("pre", { class: "log-snippet" }, j.outputTail.slice(-20).join("\n")) : null,
+        k ? h("div", { class: "coverage" }, h("p", { class: "dev-errors-empty" }, icon(k.lines >= 80 ? "check" : "warn"), h("strong", null, "Coverage "), `lines ${k.lines}% across ${plural(k.fileCount ?? 0, "file")}`), low.length ? h("ul", { class: "tool-bars" }, low.map((f) => h("li", null, h("span", { class: "tool-bar-label mono" }, f.file), h("span", { class: "tool-bar-track" }, h("span", { class: `tool-bar${f.lines < 50 ? " tool-bar-warn" : ""}`, style: { width: `${f.lines}%` } })), h("span", { class: "tool-bar-value" }, `${f.lines}%`)))) : null, k.note ? h("p", { class: "field-hint" }, k.note) : null) : j.coverageNote ? h("p", { class: "dev-errors-empty", role: "status" }, icon("warn"), `No coverage: ${j.coverageNote}`) : null,
+        (j.notes ?? []).map((n) => h("p", { class: "dim" }, n)),
+      ];
+    }
+    if (check === "look") {
+      return [
+        j.verdict?.headline ? h("p", { class: "dim" }, j.verdict.headline) : null,
+        rows(j.findings, (f) =>
+          h(
+            "li",
+            null,
+            h("span", { class: `badge ${sev[f.severity]?.[0] ?? ""}` }, sev[f.severity]?.[1] ?? f.severity ?? "Note"),
+            h("div", { class: "chaos-finding-text" }, h("strong", null, f.title), (f.observed ?? []).map((o) => h("div", { class: "dim" }, o)), f.tier ? h("div", { class: "dim" }, f.tier === "proven" ? "Measured in a browser" : "A hint, not proven") : null),
+            f.file ? assayFile(f.file, f.line) : null,
+          ),
+        ),
+        (j.findings ?? []).length ? null : h("div", { class: "card" }, stateView(j.look?.ran ? "Nothing new" : "Not opened", j.look?.ran ? "The pages look and behave as they did at the start of the range." : j.look?.reason ?? "Assay couldn't open the pages.")),
+      ];
+    }
+    if (check === "attack") {
+      return [
+        h("p", { class: "dim" }, `${plural(j.requests ?? 0, "request")} to ${j.url}. Tried: ${(j.tried ?? []).join(", ") || "nothing"}.`),
+        (j.skipped ?? []).length ? h("p", { class: "dim" }, `Not tried: ${j.skipped.join("; ")}.`) : null,
+        rows(j.findings, (f) =>
+          h(
+            "li",
+            null,
+            h("span", { class: `badge ${sev[f.severity]?.[0] ?? ""}` }, sev[f.severity]?.[1] ?? f.severity),
+            h("div", { class: "chaos-finding-text" }, h("strong", null, f.title), h("div", null, f.fix), h("div", { class: "dim mono" }, f.proof), f.where ? h("div", null, fromLink(f.where)) : null, f.tier === "hint" ? h("div", { class: "dim" }, "Depends on what you meant: check it.") : null),
+            copyButton(`${f.title}\n${f.fix}\nProof: ${f.proof}${f.where ? `\nIn: ${f.where}` : ""}`),
+          ),
+        ),
+        (j.findings ?? []).length ? null : h("div", { class: "card" }, stateView("Nothing found", "None of the usual weaknesses showed up.")),
+      ];
+    }
+    if (check === "gremlins") {
+      const replay = j.id ? `assay gremlins replay ${j.id}` : "";
+      return [
+        h("p", { class: "dim" }, `#${j.seed} · ${plural(j.actions ?? 0, "action")} · ${plural((j.pages ?? []).length, "page")}${(j.skipped ?? []).length ? ` · left alone: ${j.skipped.slice(0, 5).join(", ")}` : ""}`),
+        rows(j.findings, (f) =>
           h(
             "li",
             null,
@@ -4519,36 +4737,20 @@ function chaosPage(root) {
               { class: "chaos-finding-text" },
               h("strong", null, f.text),
               h("div", { class: "dim" }, `${f.step ? `After step ${f.step}` : "While the page loaded"}${f.count > 1 ? ` · ${f.count} times` : ""}${f.url ? ` · ${f.url}` : ""}`),
-              f.steps.length ? h("details", null, h("summary", null, `${plural(f.steps.length, "step")} to get there`), h("ol", { class: "chaos-steps mono" }, f.steps.map((s) => h("li", null, stepLabel(s))))) : null,
+              (f.steps ?? []).length ? h("details", null, h("summary", null, `${plural(f.steps.length, "step")} to get there`), h("ol", { class: "chaos-steps mono" }, f.steps.map((s) => h("li", null, assayStep(s))))) : null,
             ),
-            h(
-              "div",
-              { class: "toolbar" },
-              btn("Replay", (ev) => replaySteps(ev.currentTarget, run, f), { small: true, iconName: "play", title: "Do these steps again in a headless browser and see whether it happens again" }),
-              copyButton(JSON.stringify(f.steps, null, 2), "Copy steps"),
-            ),
+            copyButton(JSON.stringify(f.steps ?? [], null, 2), "Copy steps"),
           ),
         ),
-      ),
-    );
-  }
-
-  function stepLabel(s) {
-    if (s.click) return `${s.double ? "double-click" : "click"} ${s.click}`;
-    if (s.type !== undefined) return `type ${JSON.stringify(s.type.length > 40 ? `${s.type.slice(0, 40)}…` : s.type)}${s.into ? ` into ${s.into}` : ""}`;
-    if (s.press) return `press ${s.press}`;
-    if (s.back) return "go back";
-    if (s.goto) return `go to ${s.goto}`;
-    return "…";
-  }
-
-  async function replaySteps(b, run, f) {
-    const start = new URL(run.url).pathname + new URL(run.url).search;
-    const r = await busy(b, "Replaying…", () => api("/api/check", { method: "POST", body: { dir, path: start, browser: true, steps: f.steps, timeoutMs: 120_000 } }));
-    if (!r) return;
-    const p = r.page ?? r;
-    const n = (p.exceptions?.length ?? 0) + (p.consoleErrors?.length ?? 0) + (p.failedRequests?.length ?? 0);
-    toast(n ? `It happened again: ${plural(n, "problem")} on the page` : "It didn't happen this time (with Chaos mode, try the run's seed again)", n ? "error" : "ok", { ms: 6000 });
+        (j.findings ?? []).length ? null : h("div", { class: "card" }, stateView("The gremlins found nothing", "No exceptions, console errors, server errors, failed calls or blank pages. Try more actions or another seed.")),
+        replay ? h("div", { class: "assay-cmd" }, h("span", { class: "dim" }, "Do the recorded steps again, exactly:"), h("code", { class: "mono" }, replay), copyButton(replay)) : null,
+      ];
+    }
+    return [
+      assayFold((j.summary ?? []).map((s) => h("li", null, h("div", { class: "chaos-finding-text" }, s))), "card chaos-findings"),
+      (j.checks ?? []).length ? h("p", { class: "dim" }, j.checks.map((c) => `${c.name}: ${c.before ? (c.before.ok ? "passes" : "fails") : "—"} → ${c.after ? (c.after.ok ? "passes" : "fails") : "—"}`).join(" · ")) : null,
+      (j.notes ?? []).map((n) => h("p", { class: "dim" }, n)),
+    ];
   }
 
   // ---------------------------------------------------------------- Clock
@@ -4682,101 +4884,6 @@ function chaosPage(root) {
     );
   }
 
-  // ---------------------------------------------------------------- Behaviour diff
-
-  function behaviourTab() {
-    const commit = h("input", { class: "input mono", placeholder: "the last commit (or the one before, with no changes)" });
-    const pages = h("input", { class: "input mono", placeholder: "your most visited pages" });
-    const job = jobView("behaviour", behaviourResult);
-    fill(holder, 
-      h(
-        "div",
-        { class: "card card-pad section" },
-        h("p", { class: "dim" }, "Your working copy against an earlier commit: the same pages, with calls, errors and warnings compared."),
-        h("div", { class: "lab-grid" }, field("Compare with", commit, "A commit hash; empty for the last one"), field("Pages", pages, "Paths separated by commas, at most 3")),
-        h(
-          "div",
-          { class: "toolbar" },
-          btn("Compare", (ev) => {
-            const paths = pages.value.split(",").map((s) => s.trim()).filter(Boolean);
-            start("behaviour", "/api/chaos/behaviour", { commit: commit.value.trim() || undefined, paths: paths.length ? paths : undefined }, ev.currentTarget);
-          }, { kind: "primary", iconName: "git" }),
-        ),
-      ),
-      job.el,
-    );
-  }
-
-  function behaviourResult(r) {
-    const tone = { worse: "badge-danger", better: "badge-ok", change: "" };
-    const word = { worse: "Worse", better: "Better", change: "Changed" };
-    return h(
-      "div",
-      { class: "section" },
-      h("p", { class: "dim" }, `Against ${r.against}`),
-      r.diffs.map((d) =>
-        h(
-          "div",
-          { class: "card card-pad section" },
-          h("div", { class: "section-head" }, h("strong", { class: "mono" }, d.path), h("span", { class: "dim" }, `${plural(d.after.calls.length, "endpoint")} called · ${plural(d.after.errors, "error")} now, ${d.before.errors} before`)),
-          d.same
-            ? h("p", { class: "dim" }, "Behaves the same: the same calls, answers, errors and warnings.")
-            : h("ul", { class: "chaos-findings" }, d.changes.map((c) => h("li", null, h("span", { class: `badge ${tone[c.tone]}` }, word[c.tone]), h("div", { class: "chaos-finding-text" }, c.text)))),
-        ),
-      ),
-    );
-  }
-
-  // ---------------------------------------------------------------- Security
-
-  function securityTab() {
-    const cookie = h("input", { class: "input mono", type: "password", autocomplete: "off", placeholder: "sid=… (optional)" });
-    const auth = h("input", { class: "input mono", type: "password", autocomplete: "off", placeholder: "Bearer … (optional)" });
-    const readOnly = h("input", { type: "checkbox" });
-    const job = jobView("attack", attackResult);
-    fill(holder, 
-      h(
-        "div",
-        { class: "card card-pad section" },
-        h("p", { class: "dim" }, "Tries the history's requests against your dev server for common weaknesses. Sends test records to your development database."),
-        h(
-          "div",
-          { class: "lab-grid" },
-          field("Your session cookie", cookie, "To test signed-in calls: the Cookie value from your browser's dev tools. Used for this run only, never stored"),
-          field("Or an Authorization value", auth, "For APIs signed in with a token"),
-        ),
-        h("label", { class: "check" }, readOnly, "Only checks that don't change data"),
-        h("div", { class: "toolbar" }, btn("Attack my app", (ev) => start("attack", "/api/chaos/attack", { session: { cookie: cookie.value, authorization: auth.value }, readOnly: readOnly.checked }, ev.currentTarget), { kind: "primary", iconName: "warn" })),
-      ),
-      job.el,
-    );
-  }
-
-  function attackResult(r) {
-    const sev = { high: ["badge-danger", "Serious"], medium: ["badge-warn", "Worth fixing"], low: ["", "Minor"] };
-    return h(
-      "div",
-      { class: "section" },
-      h("p", { class: "dim" }, `${plural(r.requests, "request")} in ${Math.round(r.ms / 1000)} s. Tried: ${r.tried.join(", ") || "nothing"}.`),
-      r.skipped.length ? h("p", { class: "dim" }, `Not tried: ${r.skipped.join("; ")}.`) : null,
-      r.findings.length
-        ? h(
-            "ul",
-            { class: "card chaos-findings" },
-            r.findings.map((f) =>
-              h(
-                "li",
-                null,
-                h("span", { class: `badge ${sev[f.severity][0]}` }, sev[f.severity][1]),
-                h("div", { class: "chaos-finding-text" }, h("strong", null, f.title), h("div", null, f.fix), h("div", { class: "dim mono" }, f.proof), f.where ? h("div", null, fromLink(f.where)) : null),
-                copyButton(`${f.title}\n${f.fix}\nProof: ${f.proof}${f.where ? `\nIn: ${f.where}` : ""}`, "Copy"),
-              ),
-            ),
-          )
-        : h("div", { class: "card" }, stateView("Nothing found", "Nothing found.")),
-    );
-  }
-
   // ---------------------------------------------------------------- Languages
 
   function languagesTab() {
@@ -4794,9 +4901,6 @@ function chaosPage(root) {
           draw();
         },
       });
-    const paths = h("input", { class: "input mono", value: pref("localePaths", ""), placeholder: "the most visited pages, or /, /cart" });
-    const rtl = h("input", { type: "checkbox", checked: pref("localeRtl", "1") === "1" });
-    const job = jobView("locale", localeResult);
     fill(
       holder,
       h(
@@ -4808,67 +4912,6 @@ function chaosPage(root) {
         h("label", { class: "check" }, toggle("rtl", "Right to left", "Right to left on: reload the app's pages"), h("span", null, h("strong", null, "Right to left"), h("span", { class: "dim" }, " — the page flipped, as Arabic and Hebrew readers see it."))),
         where() ? h("div", { class: "toolbar" }, h("a", { class: "btn btn-ghost btn-sm", href: where(), target: "_blank", rel: "noopener" }, "Open the app")) : null,
       ),
-      h(
-        "div",
-        { class: "card card-pad section" },
-        h("strong", null, "Check the pages"),
-        h("p", { class: "dim" }, "Loads each page as it is, with pseudo text, and right to left, and reports cut-off text."),
-        h("div", { class: "lab-grid" }, field("Pages", paths, "Paths on the project's dev server, separated by commas")),
-        h("label", { class: "check" }, rtl, "Right to left too"),
-        h(
-          "div",
-          { class: "toolbar" },
-          btn("Check the pages", (ev) => {
-            setPref("localePaths", paths.value);
-            setPref("localeRtl", rtl.checked ? "1" : "0");
-            const list = paths.value.split(",").map((s) => s.trim()).filter(Boolean);
-            return start("locale", "/api/chaos/locale", { paths: list, rtl: rtl.checked }, ev.currentTarget);
-          }, { kind: "primary" }),
-        ),
-      ),
-      job.el,
-    );
-  }
-
-  function localeResult(r) {
-    const fit = r.problems.filter((p) => p.kind !== "hard-coded");
-    const hard = r.problems.filter((p) => p.kind === "hard-coded");
-    const KIND = { "cut-off": ["badge-danger", "Cut off"], spills: ["badge-warn", "Spills out"], "hard-coded": ["badge-accent", "Not translated"] };
-    const row = (p) =>
-      h(
-        "li",
-        null,
-        h("span", { class: `badge ${KIND[p.kind][0]}` }, KIND[p.kind][1] + (p.rtl ? " · RTL" : "")),
-        h("div", { class: "chaos-finding-text" }, h("strong", null, `“${p.text}”`), h("div", { class: "dim" }, [p.where, `on ${p.path}`].filter(Boolean).join(" ")), p.file ? h("div", null, fromLink(p.file)) : null),
-        copyButton(p.text, "Copy"),
-      );
-    const shots = h("div", { class: "locale-shots" });
-    (async () => {
-      for (const page of r.pages)
-        for (const name of page.shots) {
-          try {
-            const img = await api(`/api/chaos/locale/image?${q()}&name=${encodeURIComponent(name)}`);
-            append(shots, h("figure", { class: "locale-shot" }, h("img", { src: img.url, alt: `${page.path} ${name.endsWith("@rtl") ? "right to left" : "with pseudo text"}`, loading: "lazy" }), h("figcaption", { class: "dim" }, `${page.path} · ${name.endsWith("@rtl") ? "right to left" : "pseudo text"}`)));
-          } catch {
-            // an older run's picture: left out
-          }
-        }
-    })();
-    const setup = r.files.length
-      ? `Compared with ${plural(r.files.length, "translation file")}${r.library ? ` (${r.library})` : ""}: ${plural(r.translated, "text")} found in them, ${plural(r.fromData, "text")} from the app's data.`
-      : r.library
-        ? `${r.library} is installed, but no translation files were found in folders like locales/ or messages/, so every text counts as not translated.`
-        : "No translation files: every text is written into the code.";
-    const failed = r.pages.filter((p) => p.error);
-    return h(
-      "div",
-      { class: "section" },
-      h("div", { class: "stats" }, statTile(String(r.pages.length), r.pages.length === 1 ? "page" : "pages"), statTile(String(fit.length), "don't fit"), statTile(String(hard.length), "not translated")),
-      h("p", { class: "dim" }, setup),
-      failed.length ? h("p", { class: "prepare-fix" }, failed.map((p) => `${p.path}: ${p.error}`).join("; ")) : null,
-      fit.length ? h("div", { class: "section" }, h("strong", null, "Text that doesn't fit"), h("ul", { class: "card chaos-findings" }, fit.map(row))) : h("div", { class: "card" }, stateView("Text fits", "Nothing was cut off or spilled out with longer text" + (r.pages.some((p) => p.shots.some((s) => s.endsWith("@rtl"))) ? " or right to left." : "."))),
-      hard.length ? h("div", { class: "section" }, h("strong", null, r.files.length ? "Text not in the translations" : "Text written into the code"), h("ul", { class: "card chaos-findings" }, hard.slice(0, 60).map(row)), hard.length > 60 ? h("p", { class: "dim" }, `And ${hard.length - 60} more.`) : null) : null,
-      shots,
     );
   }
 
@@ -7492,7 +7535,7 @@ function initials(name) {
  * its parents below, and the lanes passing by. Every line has pathLength 1, so the stylesheet can
  * draw it in, and data-lane, so hovering can light up a branch's path.
  */
-function graphCell(row, lanes, { merge = false, author = "", head = false, look = false } = {}) {
+function graphCell(row, lanes, { merge = false, author = "", head = false } = {}) {
   const w = lanes * LANE_W;
   const svg = svgEl("svg", { class: "graph-cell", viewBox: `0 0 ${w} 32`, width: w, height: 32, "aria-hidden": "true" });
   const x = (lane) => lane * LANE_W + LANE_W / 2;
@@ -7506,8 +7549,6 @@ function graphCell(row, lanes, { merge = false, author = "", head = false, look 
   if (row.lane < lanes) {
     const lane = `lane-${row.lane % LANE_COLOURS}`;
     if (head) svg.append(svgEl("circle", { cx: x(row.lane), cy: 16, r: 9, class: `graph-pulse ${lane}` }));
-    // The visual diff: an orange ring when the commit changed how the app looks.
-    if (look) svg.append(svgEl("circle", { cx: x(row.lane), cy: 16, r: merge ? 8 : 11, class: "graph-look" }));
     if (merge) svg.append(svgEl("circle", { cx: x(row.lane), cy: 16, r: 5, class: `graph-dot graph-dot-merge ${lane}`, "data-lane": row.lane }));
     else {
       svg.append(svgEl("circle", { cx: x(row.lane), cy: 16, r: 8.5, class: `graph-dot ${lane}`, "data-lane": row.lane }));
@@ -7731,11 +7772,6 @@ function gitPage(root) {
   let historyList = null;
   let rebase = null; // the history being edited: { from, steps }
   let stopped = false;
-  // Visual diffs: { on, browser, target, capturing, last, folder, commits }, and each commit's entry by hash.
-  let visual = null;
-  let visualSig = "";
-  let visualBy = new Map();
-  const visualBar = h("div", { class: "visual-bar", "aria-live": "polite" });
   const drafts = gitDrafts;
 
   const live = h("p", { class: "visually-hidden", "aria-live": "polite" });
@@ -7771,7 +7807,7 @@ function gitPage(root) {
     const open = p.errors.filter((e) => e.open);
     if (p.errors.length) items.push(row(open.length ? "badge-warn" : "badge-ok", "Errors", `${plural(p.errors.length, "error")} seen, ${open.length ? `${open.length} still after the last commit` : "none since the last commit"}`));
     for (const c of p.checks) items.push(row(c.ok ? "badge-ok" : "badge-warn", c.tool, c.detail));
-    for (const v of p.visual) {
+    for (const v of p.visual ?? []) {
       if (v.changed.length) items.push(row("badge-accent", "Looks different", `${v.commit}: ${v.changed.join("; ")}`));
       if (v.slower.length) items.push(row("badge-warn", "Slower", `${v.commit}: ${v.slower.join("; ")}`));
       if (v.a11yNew.length) items.push(row("badge-warn", "Accessibility", `${v.commit}: ${v.a11yNew.join("; ")}`));
@@ -7921,7 +7957,7 @@ function gitPage(root) {
       "div",
       { class: "git-panel", role: "region", "aria-label": "History" },
       rebasePanel,
-      h("section", { class: "section", "aria-labelledby": "git-history-title" }, sectionHead("git-history-title", "History", "Open a commit for what you can do with it: run it, revert it, branch or tag it, go back to it."), visualBar, history),
+      h("section", { class: "section", "aria-labelledby": "git-history-title" }, sectionHead("git-history-title", "History", "Open a commit for what you can do with it: run it, revert it, branch or tag it, go back to it."), history),
       h(
         "section",
         { class: "section", "aria-labelledby": "git-run-title" },
@@ -8709,7 +8745,6 @@ function gitPage(root) {
     amendBox.checked = false;
     drafts.delete(dir);
     newCommit = r.hash;
-    if (r.visual) void loadVisual();
     say(`${amend ? "Amended" : "Committed"} ${r.short}: ${r.subject}`);
     // A commit stays on this computer: pushing is a separate step, at the top or by dragging the branch.
     toast(`${amend ? "Amended" : "Committed"} ${r.short}: ${r.subject}.${refs?.remotes.length ? " It's only on this computer until you push." : ""}`, "ok", refs?.remotes.length ? { action: { label: "Push", run: () => act("push") } } : {});
@@ -9282,16 +9317,13 @@ function gitPage(root) {
       }
       return pill;
     });
-    const look = visualBy.get(c.hash);
     const row = h(
       "button",
       { type: "button", class: "graph-row", "aria-expanded": String(isOpen), onclick: () => toggleCommit(c, lanes) },
-      graphCell(c.row, lanes, { merge: c.parents.length > 1, author: c.author, head: isHead, look: look?.changed === true }),
+      graphCell(c.row, lanes, { merge: c.parents.length > 1, author: c.author, head: isHead }),
       h(
         "span",
         { class: "graph-text" },
-        look ? visualThumb(look) : null,
-        look ? healthMarks(look) : null,
         pills.length ? h("span", { class: "graph-refs" }, pills) : null,
         h("span", { class: "graph-subject" }, c.subject || "(no message)"),
       ),
@@ -9357,7 +9389,6 @@ function gitPage(root) {
             btn("Edit history from here…", () => openRebase(d.hash), { small: true, kind: "ghost", iconName: "log", disabled: !onBranch }),
             btn("Go back here…", () => goBackTo(d.hash, d.subject), { small: true, kind: "ghost", iconName: "left" }),
           ),
-          visualBy.has(c.hash) ? visualViewer(visualBy.get(c.hash)) : null,
           d.files.length ? liveDetail(diffBlock(d.patch, { truncated: d.truncated })) : h("p", { class: "dim" }, "No file changes."),
         );
       } catch (err) {
@@ -9365,310 +9396,6 @@ function gitPage(root) {
       }
     })();
     return box;
-  }
-
-  // ---------------------------------------------------------------- visual diff
-
-  const visualImages = new Map(); // "commit|name|kind|at" → Promise of a data URL
-
-  /** One capture's picture, fetched once: the dashboard reads it from ~/.dx/visual by commit and capture name. */
-  function visualImage(commit, name, kind = "shot") {
-    const k = `${commit}|${name ?? ""}|${kind}|${visualBy.get(commit)?.at ?? ""}`;
-    if (!visualImages.has(k)) {
-      if (visualImages.size > 80) visualImages.delete(visualImages.keys().next().value);
-      const p = api(`/api/visual/image?dir=${encodeURIComponent(dir)}&commit=${commit}&kind=${kind}${name ? `&name=${encodeURIComponent(name)}` : ""}`).then((r) => r.image);
-      p.catch(() => visualImages.delete(k));
-      visualImages.set(k, p);
-    }
-    return visualImages.get(k);
-  }
-
-  /** An <img> that fills in when its picture arrives. */
-  function visualImg(commit, name, kind, alt, cls = "visual-img") {
-    const img = h("img", { class: cls, alt, decoding: "async", draggable: "false" });
-    visualImage(commit, name, kind).then(
-      (src) => (img.src = src),
-      () => img.classList.add("visual-img-missing"),
-    );
-    return img;
-  }
-
-  function visualSummary(e) {
-    const ok = e.captures.filter((c) => !c.error);
-    if (!ok.length) return "No page could be captured";
-    if (e.changed === undefined) return `${plural(ok.length, "page")} captured; nothing to compare with yet`;
-    if (!e.changed) return `Looks the same as ${e.against.slice(0, 7)}`;
-    const top = ok.filter((c) => c.changed).sort((a, b) => (b.ratio ?? 0) - (a.ratio ?? 0))[0];
-    return `On ${top.path}: ${top.text.charAt(0).toLowerCase()}${top.text.slice(1)}`;
-  }
-
-  /** The small picture in a commit's row: the first page as it looked. */
-  function visualThumb(e) {
-    const title = visualSummary(e);
-    const cls = `graph-thumb${e.changed ? " changed" : ""}`;
-    if (!e.thumb) return h("span", { class: `${cls} graph-thumb-icon`, title }, icon("image"), h("span", { class: "visually-hidden" }, title));
-    const img = visualImg(e.commit, null, "thumb", title, cls);
-    img.title = title;
-    return img;
-  }
-
-  function renderVisualBar() {
-    if (!visual) return visualBar.replaceChildren();
-    const note = visual.capturing
-      ? "Screenshotting the pages you use most…"
-      : !visual.browser
-        ? "Visual diffs need Chrome, Edge, Chromium or Brave on this computer."
-        : !visual.target
-          ? "Start the dev server from dx to capture how the app looks."
-          : !visual.on
-            ? "Captures after each commit are off in Settings."
-            : visual.last
-              ? `Last capture: ${visual.last.message}`
-              : "Each commit is captured: the pages you use most, compared with the commit before.";
-    put(
-      visualBar,
-      h("span", { class: "dim visual-note" }, visual.capturing ? h("span", { class: "spinner", "aria-hidden": "true" }) : icon("image"), note),
-      btn("Capture now", (ev) => captureNow(ev.currentTarget), {
-        small: true,
-        kind: "ghost",
-        disabled: visual.capturing || !visual.target || !visual.browser,
-        title: "Screenshots of your most-used pages, compared with the previous commit's.",
-      }),
-    );
-  }
-
-  async function captureNow(button) {
-    const r = await busy(button, "Starting…", () => api("/api/visual/capture", { method: "POST", body: { dir } }));
-    if (!r) return;
-    say("Capturing how the app looks…");
-    await loadVisual();
-  }
-
-  async function loadVisual() {
-    const forDir = dir;
-    let v;
-    try {
-      v = await api(`/api/visual?dir=${encodeURIComponent(dir)}`);
-    } catch {
-      return; // visual diffs are extra: the rest of the page works without them
-    }
-    if (forDir !== dir || stopped) return;
-    const wasCapturing = visual?.capturing;
-    visual = v;
-    renderVisualBar();
-    if (wasCapturing && !v.capturing && v.last) {
-      say(`Capture done: ${v.last.message}`);
-      toast(v.last.ok ? `How it looks, ${v.last.message}` : `Couldn't capture how it looks: ${v.last.message}`, v.last.ok ? "ok" : "error");
-    }
-    const sig = v.commits.map((c) => `${c.commit}:${c.at}`).join(",");
-    if (sig === visualSig) return;
-    visualSig = sig;
-    const before = visualBy;
-    visualBy = new Map(v.commits.map((c) => [c.commit, c]));
-    if (!graph?.commits.length || !historyList) return;
-    // Only the rows whose captures changed are drawn again.
-    const lanes = Math.min(MAX_LANES, Math.max(1, graph.width));
-    graph.commits.forEach((c, i) => {
-      if (before.get(c.hash)?.at === visualBy.get(c.hash)?.at) return;
-      historyList.querySelector(`[data-hash="${c.hash}"]`)?.replaceWith(graphRow(c, lanes, i));
-    });
-  }
-
-  /** Before and after for one commit: a wipe, side by side, or the changed pixels; Raw is the numbers and files. */
-  function visualViewer(e) {
-    let pick = (e.captures.find((c) => c.changed) ?? e.captures.find((c) => !c.error) ?? e.captures[0])?.name;
-    let view = pref("visualView", "wipe");
-    const body = h("div", { class: "visual-body" });
-    const section = h(
-      "section",
-      {
-        class: "visual",
-        "aria-label": "How it looks",
-        // Wiping and reading here shouldn't start dragging the commit.
-        onpointerdown: () => {
-          const li = section.closest(".graph-item");
-          if (!li) return;
-          li.draggable = false;
-          window.addEventListener("pointerup", () => (li.draggable = true), { once: true });
-        },
-      },
-      h("div", { class: "visual-head" }, h("strong", null, "How it looks"), h("span", { class: "dim" }, visualSummary(e))),
-      body,
-    );
-    const draw = () => {
-      const c = e.captures.find((x) => x.name === pick) ?? e.captures[0];
-      put(
-        body,
-        e.captures.length > 1
-          ? segmented("Page", e.captures.map((x) => [x.name, `${x.path}${x.viewport === "mobile" ? " (phone)" : ""}`]), pick, (v) => {
-              pick = v;
-              draw();
-            })
-          : null,
-        liveDetail((mode) =>
-          mode === "raw"
-            ? visualRaw(e, c)
-            : visualCapture(e, c, view, (v) => {
-                view = v;
-                setPref("visualView", v);
-                draw();
-              }),
-        ),
-      );
-    };
-    draw();
-    return section;
-  }
-
-  function visualCapture(e, c, view, setView) {
-    if (c.error) return h("p", { class: "visual-summary" }, icon("warn"), c.text);
-    const at = (hash) => h("span", { class: "mono" }, hash.slice(0, 7));
-    const summary = h(
-      "p",
-      { class: `visual-summary${c.changed ? " changed" : ""}` },
-      icon(c.changed ? "warn" : c.changed === false ? "check" : "image"),
-      h("span", null, c.text),
-      e.against && c.changed !== undefined ? h("span", { class: "dim" }, " · against ", at(e.against)) : null,
-    );
-    const after = (cls) => visualImg(e.commit, c.name, "shot", `${c.path} at ${e.commit.slice(0, 7)}`, cls);
-    if (!c.changed) return [summary, h("div", { class: "visual-frame" }, after()), healthBlock(c)];
-    const before = (cls) => visualImg(e.against, c.name, "shot", `${c.path} at ${e.against.slice(0, 7)}`, cls);
-    const boxEl = () => {
-      if (!c.box) return null;
-      const b = h("div", { class: "visual-box", "aria-hidden": "true" });
-      b.style.left = `${(c.box.x / c.width) * 100}%`;
-      b.style.top = `${(c.box.y / c.height) * 100}%`;
-      b.style.width = `${(c.box.width / c.width) * 100}%`;
-      b.style.height = `${(c.box.height / c.height) * 100}%`;
-      return b;
-    };
-    const fig = (label, hash, img) => h("figure", { class: "visual-fig" }, h("div", { class: "visual-frame" }, img), h("figcaption", { class: "dim" }, label, " · ", at(hash)));
-    let stage;
-    if (view === "side") {
-      stage = h("div", { class: "visual-side" }, fig("Before", e.against, before()), fig("After", e.commit, after()));
-    } else if (view === "diff") {
-      stage = h("div", { class: "visual-frame" }, visualImg(e.commit, c.name, "diff", "The changed pixels in orange, over a faded copy of the page"), boxEl());
-    } else {
-      const top = after("visual-img visual-wipe-top");
-      const handle = h("div", { class: "visual-wipe-handle", "aria-hidden": "true" });
-      const set = (v) => {
-        top.style.clipPath = `inset(0 0 0 ${v}%)`;
-        handle.style.left = `${v}%`;
-      };
-      const range = h("input", { type: "range", min: "0", max: "100", value: "50", class: "visual-wipe-range", "aria-label": "Wipe between before (left) and after (right)", oninput: () => set(range.value) });
-      set(50);
-      stage = h(
-        "div",
-        { class: "visual-frame visual-wipe" },
-        before(),
-        top,
-        boxEl(),
-        range,
-        handle,
-        h("span", { class: "visual-tag visual-tag-before" }, "Before ", at(e.against)),
-        h("span", { class: "visual-tag visual-tag-after" }, "After ", at(e.commit)),
-      );
-    }
-    return [
-      summary,
-      segmented("Compare as", [["wipe", "Wipe"], ["side", "Side by side"], ["diff", "Changes"]], ["wipe", "side", "diff"].includes(view) ? view : "wipe", setView),
-      stage,
-      healthBlock(c),
-    ];
-  }
-
-  /** In a commit's row: it made a page clearly slower or heavier, or added accessibility problems. */
-  function healthMarks(e) {
-    const marks = [];
-    if (e.slower) {
-      const why = e.captures.map((c) => [c.slower, c.heavier].filter(Boolean).map((t) => `${c.path}: ${t}`).join("; ")).filter(Boolean).join("; ");
-      marks.push(h("span", { class: "badge badge-warn graph-health", title: why }, "slower"));
-    }
-    if (e.a11yNew) marks.push(h("span", { class: "badge badge-warn graph-health", title: `${plural(e.a11yNew, "new accessibility problem")} on the pages captured` }, `${e.a11yNew} a11y`));
-    return marks.length ? marks : null;
-  }
-
-  function fmtMs(ms) {
-    return ms >= 1000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.round(ms)} ms`;
-  }
-
-  /** Speed and accessibility of one captured page, against the commit it's compared with. */
-  function healthBlock(c) {
-    if (!c.perf && !c.a11y) return null;
-    const p = c.perf ?? {};
-    const b = c.perfBefore;
-    const row = (label, key, fmt) => {
-      if (p[key] === undefined) return null;
-      const was = b?.[key];
-      return h("li", null, h("span", { class: "dim" }, label), h("strong", null, fmt(p[key])), was !== undefined && was !== p[key] ? h("span", { class: "dim" }, ` was ${fmt(was)}`) : null);
-    };
-    const kb = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.round(n / 1024)} KB`);
-    const fresh = new Set((c.a11yNew ?? []).map((i) => `${i.rule} ${i.text}`));
-    const issues = c.a11y ?? [];
-    return h(
-      "div",
-      { class: "health" },
-      h("strong", null, "Speed and accessibility"),
-      c.slower ? h("p", { class: "visual-summary changed" }, icon("warn"), `Slower: ${c.slower}`) : null,
-      c.heavier ? h("p", { class: "visual-summary changed" }, icon("warn"), `Heavier: ${c.heavier}`) : null,
-      c.perf
-        ? h(
-            "ul",
-            { class: "health-stats" },
-            row("Largest paint", "lcpMs", fmtMs),
-            row("Loaded", "loadMs", fmtMs),
-            row("Main thread blocked", "tbtMs", fmtMs),
-            row("Layout shift", "cls", (x) => String(x)),
-            row("JavaScript (dev build)", "jsBytes", kb),
-            row("Requests", "requests", (x) => String(x)),
-          )
-        : null,
-      issues.length
-        ? h(
-            "ul",
-            { class: "chaos-findings health-issues" },
-            issues.map((i) => h("li", null, h("span", { class: `badge ${fresh.has(`${i.rule} ${i.text}`) ? "badge-warn" : ""}` }, fresh.has(`${i.rule} ${i.text}`) ? "New" : i.rule), h("div", { class: "chaos-finding-text" }, i.text))),
-          )
-        : h("p", { class: "dim" }, c.a11y ? "No accessibility problems found on this page." : ""),
-      c.a11yFixed ? h("p", { class: "dim" }, `${plural(c.a11yFixed, "problem")} the commit before had ${c.a11yFixed === 1 ? "is" : "are"} gone.`) : null,
-    );
-  }
-
-  function visualRaw(e, c) {
-    const folder = visual?.folder ?? "";
-    const sep = folder.includes("\\") ? "\\" : "/";
-    const file = (hash, suffix = "") => [folder, hash, `${c.name}${suffix}.png`].join(sep);
-    const text = JSON.stringify(
-      {
-        commit: e.commit,
-        against: e.against ?? null,
-        capturedAt: e.at,
-        reason: e.reason ?? null,
-        browser: e.browser ?? null,
-        page: `${e.baseUrl ?? ""}${c.path}`,
-        viewport: { name: c.viewport, width: c.width, height: c.height },
-        status: c.status ?? null,
-        changed: c.changed ?? null,
-        ratio: c.ratio ?? null,
-        box: c.box ?? null,
-        label: c.label ?? null,
-        error: c.error ?? null,
-        perf: c.perf ?? null,
-        perfBefore: c.perfBefore ?? null,
-        slower: c.slower ?? null,
-        heavier: c.heavier ?? null,
-        accessibility: c.a11y ?? null,
-        accessibilityNew: c.a11yNew ?? null,
-        files: {
-          after: file(e.commit),
-          before: e.against && c.changed !== undefined ? file(e.against) : null,
-          diff: c.diff ? file(e.commit, ".diff") : null,
-        },
-      },
-      null,
-      2,
-    );
-    return h("section", { class: "detail-section" }, h("div", { class: "detail-head" }, h("strong", null, "The capture"), copyButton(text)), h("pre", { class: "log-snippet raw-text" }, text));
   }
 
   // ---------------------------------------------------------------- run any commit
@@ -9872,13 +9599,7 @@ function gitPage(root) {
       if (commitSearch.value.trim()) void runSearch();
     }
     statusSig = "";
-    if (!keep) {
-      visual = null;
-      visualSig = "";
-      visualBy = new Map();
-      visualBar.replaceChildren();
-    }
-    await Promise.all([loadStatus(), loadGraph(), loadRefs(), loadUndo(), loadSnapshots(), loadVisual()]);
+    await Promise.all([loadStatus(), loadGraph(), loadRefs(), loadUndo(), loadSnapshots()]);
     if (keep && openFile) refreshOpenFile();
     if (gitTab === "release") void loadRelease();
   }
@@ -9907,7 +9628,6 @@ function gitPage(root) {
   const timer = setInterval(() => {
     if (!document.hidden && !drag && !working && status) loadStatus({ quiet: true });
     if (!document.hidden && !drag && status) void loadSnapshots();
-    if (!document.hidden && !drag && status) void loadVisual();
   }, 4000);
   const onFocus = () => !drag && !working && status && (loadStatus({ quiet: true }), loadRefs());
   window.addEventListener("focus", onFocus);
@@ -12254,8 +11974,6 @@ function cleanupPage(root) {
 function depsPage(root) {
   let active = pref("depsActive", "");
   const expanded = new Set();
-  const upgradePanels = new Map();
-  const upgradeTimers = new Map();
   let leaving = false;
   let autoRan = false;
   let timer;
@@ -12379,7 +12097,7 @@ function depsPage(root) {
                   "table",
                   { class: "table" },
                   h("thead", null, h("tr", null, h("th", null, "Package"), h("th", null, "Installed"), h("th", null, "Wanted"), h("th", null, "Latest"), h("th", null, h("span", { class: "visually-hidden" }, "Try")))),
-                  h("tbody", null, r.outdated.map((p) => h("tr", null, h("td", { class: "mono" }, p.name), h("td", { class: "mono" }, p.current ?? "—"), h("td", { class: "mono" }, p.wanted ?? "—"), h("td", { class: "mono" }, p.latest, p.major ? h("span", { class: "badge badge-warn" }, " major") : null), h("td", { class: "actions" }, btn("Try it", (e) => tryUpgrade(e.currentTarget, r, p.name, p.latest), { small: true, kind: "ghost", title: `Try ${p.name} ${p.latest} in a copy of ${r.project}: checks, tests and pages before and after`, name: `Try ${p.name} ${p.latest}` }))))),
+                  h("tbody", null, r.outdated.map((p) => h("tr", null, h("td", { class: "mono" }, p.name), h("td", { class: "mono" }, p.current ?? "—"), h("td", { class: "mono" }, p.wanted ?? "—"), h("td", { class: "mono" }, p.latest, p.major ? h("span", { class: "badge badge-warn" }, " major") : null), h("td", { class: "actions" }, btn("Try it", () => (setPref("assayTry", JSON.stringify({ package: p.name, version: p.latest })), openAssayTab(r.dir)), { small: true, kind: "ghost", title: `Try ${p.name} ${p.latest} with Assay in a copy of ${r.project}: checks, tests and pages before and after`, name: `Try ${p.name} ${p.latest}` }))))),
                 )
               : null,
             h(
@@ -12388,7 +12106,6 @@ function depsPage(root) {
               r.outdated.some((p) => !p.major) || (r.vulnerabilities?.total ?? 0) > 0 ? btn("Update packages", (e) => fixProject(e.currentTarget, r), { small: true, kind: "primary", iconName: "refresh", title: "Update within package.json's ranges and apply non-breaking audit fixes" }) : null,
               btn("Open in editor", (e) => busy(e.currentTarget, "Opening…", async () => ((await api("/api/projects/open", { method: "POST", body: { dir: r.dir, action: "editor" } })).message)), { small: true, iconName: "code" }),
             ),
-            upgradePanel(r.dir),
           ),
         ),
       ),
@@ -12411,136 +12128,6 @@ function depsPage(root) {
     poll();
   }
 
-  // ---- trying an upgrade in a copy
-
-  function upgradePanel(dir) {
-    let el = upgradePanels.get(dir);
-    if (!el) {
-      el = h("div", { class: "section", "aria-live": "polite" });
-      upgradePanels.set(dir, el);
-      // A run started earlier (or from another tab) shows up again.
-      api(`/api/upgrade?dir=${encodeURIComponent(dir)}`).then((d) => d.job && followUpgrade(dir, d.job)).catch(() => undefined);
-    }
-    return el;
-  }
-
-  async function tryUpgrade(button, r, name, version) {
-    const yes = await confirmDialog({
-      title: `Try ${name} ${version}?`,
-      text: [
-        `dx copies ${r.project} as it is now (uncommitted changes included) under ~/.dx/snapshots, installs ${name}@${version} there, and runs the type check, build and tests before and after. Then it compares the copy's pages with your own running app: how they look, what they call, errors, speed and accessibility.`,
-        "Your own folder is untouched. Takes a few minutes.",
-      ],
-      confirm: "Try it",
-      danger: false,
-    });
-    if (!yes) return;
-    expanded.add(r.dir);
-    const job = await busy(button, "Starting…", () => api("/api/upgrade", { method: "POST", body: { dir: r.dir, name, version } }));
-    if (job) followUpgrade(r.dir, job);
-  }
-
-  function followUpgrade(dir, job) {
-    const el = upgradePanel(dir);
-    clearTimeout(upgradeTimers.get(dir));
-    if (job.finishedAt) {
-      fill(el, job.result ? upgradeResult(job.result) : h("div", { class: "card card-pad section" }, h("strong", null, "Didn't finish"), h("p", { class: "prepare-fix" }, job.error ?? job.step), job.lines?.length ? h("pre", { class: "log-snippet" }, job.lines.slice(-12).join("\n")) : null));
-      return;
-    }
-    fill(
-      el,
-      h(
-        "div",
-        { class: "card card-pad section" },
-        h("div", { class: "section-head" }, h("strong", null, job.step), btn("Stop", (ev) => busy(ev.currentTarget, "Stopping…", () => api("/api/chaos/job/stop", { method: "POST", body: { id: job.id } })), { small: true, kind: "danger-ghost", iconName: "stop" })),
-        job.total ? h("progress", { class: "chaos-progress", max: Math.max(1, job.total), value: job.done }) : null,
-        job.lines?.length ? h("pre", { class: "log-snippet" }, job.lines.slice(-8).join("\n")) : null,
-      ),
-    );
-    if (leaving) return;
-    upgradeTimers.set(
-      dir,
-      setTimeout(async () => {
-        try {
-          followUpgrade(dir, await api(`/api/chaos/job?id=${encodeURIComponent(job.id)}`));
-        } catch (err) {
-          fill(el, errorView(err));
-        }
-      }, 1500),
-    );
-  }
-
-  function upgradeResult(r) {
-    const t = r.target;
-    const V = { breaks: ["badge-danger", "Breaks something"], changes: ["badge-warn", "Changes things"], same: ["badge-ok", "Nothing changed"] };
-    const NAMES = { types: "Type check", build: "Build", tests: "Tests" };
-    const cell = (c) => {
-      if (!c) return h("span", { class: "dim" }, "—");
-      if (c.name === "tests") return h("span", { class: `badge ${c.ok ? "badge-ok" : "badge-danger"}` }, `${c.passed ?? 0} passed, ${c.failed ?? 0} failed`);
-      return h("span", { class: `badge ${c.ok ? "badge-ok" : "badge-danger"}` }, c.ok ? "passes" : `fails${c.errors.length ? ` (${plural(c.errors.length, "error line")})` : ""}`);
-    };
-    const newErrors = r.checks.flatMap((c) => (c.after && !c.after.ok ? c.after.errors.filter((e) => !(c.before?.errors ?? []).includes(e)).map((e) => `${NAMES[c.name]}: ${e}`) : []));
-    const failing = r.checks.flatMap((c) => (c.name === "tests" ? (c.after?.failing ?? []).filter((n) => !(c.before?.failing ?? []).includes(n)) : []));
-    return h(
-      "div",
-      { class: "card card-pad section" },
-      h("div", null, h("span", { class: `badge ${V[r.verdict][0]}` }, V[r.verdict][1]), " ", h("strong", null, `${t.name} ${t.from ?? "?"} → ${t.to}`)),
-      h("ul", { class: "tour-list" }, r.summary.map((x) => h("li", null, x))),
-      r.install && !r.install.ok ? h("pre", { class: "log-snippet" }, r.install.tail.join("\n")) : null,
-      r.checks.length
-        ? h(
-            "div",
-            { class: "table-wrap" },
-            h(
-              "table",
-              { class: "table" },
-              h("thead", null, h("tr", null, h("th", { scope: "col" }, "Check"), h("th", { scope: "col" }, "As it is"), h("th", { scope: "col" }, `With ${t.to}`))),
-              h("tbody", null, r.checks.map((c) => h("tr", null, h("td", null, NAMES[c.name]), h("td", null, cell(c.before)), h("td", null, cell(c.after))))),
-            ),
-          )
-        : null,
-      newErrors.length ? h("details", null, h("summary", null, plural(newErrors.length, "new error")), h("pre", { class: "log-snippet" }, newErrors.join("\n"))) : null,
-      failing.length ? h("details", null, h("summary", null, `${plural(failing.length, "test")} failing now`), h("ul", { class: "tour-list" }, failing.map((n) => h("li", { class: "mono" }, n)))) : null,
-      r.pages.length
-        ? h(
-            "div",
-            { class: "table-wrap" },
-            h(
-              "table",
-              { class: "table" },
-              h("thead", null, h("tr", null, h("th", { scope: "col" }, "Page"), h("th", { scope: "col" }, "Looks"), h("th", { scope: "col" }, "Behaves"), h("th", { scope: "col" }, "Speed"))),
-              h(
-                "tbody",
-                null,
-                r.pages.map((p) =>
-                  h(
-                    "tr",
-                    null,
-                    h("td", { class: "mono" }, p.path),
-                    h("td", null, p.error ? h("span", { class: "dim" }, p.error) : p.changed ? h("span", { class: "badge badge-warn" }, `different${p.label ? `: ${p.label}` : ""}`) : h("span", { class: "badge badge-ok" }, "the same")),
-                    h("td", null, !p.behaviour ? "—" : p.behaviour.same ? h("span", { class: "badge badge-ok" }, "the same") : h("ul", { class: "tour-list" }, p.behaviour.changes.slice(0, 5).map((c) => h("li", null, c.tone === "worse" ? h("span", { class: "badge badge-danger" }, "worse") : null, " ", c.text)))),
-                    h("td", null, p.slower || p.heavier ? h("span", { class: "badge badge-warn" }, [p.slower, p.heavier].filter(Boolean).join("; ")) : p.perfAfter ? h("span", { class: "dim" }, "no clear change") : "—"),
-                  ),
-                ),
-              ),
-            ),
-          )
-        : null,
-      h(
-        "div",
-        { class: "toolbar" },
-        copyButton(`${t.name} ${t.from ?? "?"} → ${t.to}: ${V[r.verdict][1]}\n${r.summary.map((x) => `- ${x}`).join("\n")}`, "Copy"),
-        r.copy
-          ? btn("Remove the copy", async (ev) => {
-              const button = ev.currentTarget;
-              const yes = await confirmDialog({ title: "Remove the copy?", text: [`This deletes the copy dx made to try ${t.name} ${t.to} (${r.copy}, under ~/.dx/snapshots), and stops its dev server if it runs.`, "Your project, its folder and its node_modules aren't touched."], confirm: "Remove the copy" });
-              if (yes) await busy(button, "Removing…", async () => ((await api("/api/snapshots/remove", { method: "POST", body: { id: r.copy } })).message));
-            }, { small: true, kind: "danger-ghost" })
-          : null,
-      ),
-    );
-  }
-
   function vulnBadges(v) {
     if (!v) return h("span", { class: "dim" }, "Couldn't check");
     const parts = [
@@ -12561,7 +12148,6 @@ function depsPage(root) {
   return () => {
     leaving = true;
     clearTimeout(timer);
-    for (const t of upgradeTimers.values()) clearTimeout(t);
   };
 }
 
@@ -13584,7 +13170,6 @@ function healthPage(root) {
     const depth = h("select", { id: "cfg-depth" }, [1, 2, 3].map((d) => h("option", { value: d, selected: d === config.scanDepth }, d === 1 ? "Only the folders inside" : `${d} levels deep`)));
     const activityOn = h("input", { type: "checkbox", id: "cfg-activity", checked: config.activity !== false });
     const localhostOn = h("input", { type: "checkbox", id: "cfg-localhost", checked: config.localhostRecording !== false });
-    const visualOn = h("input", { type: "checkbox", id: "cfg-visual", checked: config.visualDiff !== false });
     const alertsOn = h("input", { type: "checkbox", id: "cfg-alerts", checked: config.envAlerts !== false || config.agentAlerts !== false });
     // Whether an alert also goes to the system (a Windows toast, a macOS or Linux notification); off keeps every alert inside dx.
     const osNotesOn = h("input", { type: "checkbox", id: "cfg-os-notes", checked: config.osNotifications !== false, disabled: !alertsOn.checked });
@@ -13601,7 +13186,7 @@ function healthPage(root) {
       [["auto", "Same as the system"], ["light", "Light"], ["dark", "Dark"]].map(([value, label]) => h("option", { value, selected: value === pref("theme", "auto") }, label)),
     );
 
-    const currentValues = () => ({ editor: editor.value, githubUser: github.value, scanDepth: Number(depth.value), activity: activityOn.checked, localhostRecording: localhostOn.checked, visualDiff: visualOn.checked, envAlerts: alertsOn.checked, agentAlerts: alertsOn.checked, osNotifications: osNotesOn.checked, activityDays: Number(activityDays.value), activityMaxMB: Number(activityMax.value) });
+    const currentValues = () => ({ editor: editor.value, githubUser: github.value, scanDepth: Number(depth.value), activity: activityOn.checked, localhostRecording: localhostOn.checked, envAlerts: alertsOn.checked, agentAlerts: alertsOn.checked, osNotifications: osNotesOn.checked, activityDays: Number(activityDays.value), activityMaxMB: Number(activityMax.value) });
     let saved = currentValues();
     let saveTimer = 0;
     async function autosave() {
@@ -13701,7 +13286,6 @@ function healthPage(root) {
             h("label", { class: "toolbar", for: "cfg-activity-max" }, h("span", { class: "field-hint" }, "At most"), activityMax),
             activityUse,
           ),
-          h("div", { class: "field" }, h("span", { class: "field-label" }, "Visual diffs"), h("label", { class: "check", for: "cfg-visual", title: "Last 30 commits kept per project." }, visualOn, "Screenshot the most-used pages after each commit")),
         ),
       ),
     );
@@ -14039,7 +13623,7 @@ function aiCallLink(c) {
   const q = c.dir ? `?dir=${encodeURIComponent(c.dir)}` : "";
   if (["check_url", "activity_log", "network_log", "replay_visit"].includes(c.tool)) return `#/activity${q}${q ? "&" : "?"}who=ai`;
   if (c.tool.startsWith("git_")) return `#/git${q}`;
-  const pages = { visual_diff: "#/git", machine_info: "#/machine", list_ports: "#/ports", kill_port: "#/ports", check_env: "#/env", audit_dependencies: "#/deps", fix_dependencies: "#/deps", find_cleanup: "#/cleanup", work_summary: "#/summary", read_log: "#/journal", add_log_entry: "#/journal", dx_setup_check: "#/health" };
+  const pages = { machine_info: "#/machine", list_ports: "#/ports", kill_port: "#/ports", check_env: "#/env", audit_dependencies: "#/deps", fix_dependencies: "#/deps", find_cleanup: "#/cleanup", work_summary: "#/summary", read_log: "#/journal", add_log_entry: "#/journal", dx_setup_check: "#/health" };
   if (pages[c.tool]) return pages[c.tool];
   return `#/projects${q}`;
 }

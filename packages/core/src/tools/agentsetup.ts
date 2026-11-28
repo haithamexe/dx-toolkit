@@ -6,7 +6,7 @@ import { loadConfig } from "../config.js";
 import { recordRun } from "../runs.js";
 import { scanProjects, type Project } from "./projects.js";
 import { classifyCommand } from "./hookrules.js";
-import { detectTestFramework } from "./tests.js";
+import { detectTestFramework } from "./testdetect.js";
 
 export { classifyCommand, type ShellKind } from "./hookrules.js";
 
@@ -15,7 +15,7 @@ export { classifyCommand, type ShellKind } from "./hookrules.js";
  * Three small, local things, all undoable (`dx claude --undo`), none of them committed:
  *
  *  1. `CLAUDE.local.md`: a marked block saying which dx tools to use here, with the project's own
- *     test and dev commands, so a session reaches for `run_tests` and not a bare `npm test`.
+ *     test and dev commands, so a session reaches for `assay_check` (Assay runs the tests) and not a bare `npm test`.
  *  2. `.claude/settings.local.json`: the read-only and run/test dx tools allowed without a prompt
  *     (the risky ones, a commit, a delete, `.env` values, keep asking), and a PreToolUse hook that
  *     only *nudges*: it never blocks and never approves a command, it adds a line of guidance.
@@ -34,7 +34,7 @@ export const DX_ALLOWED_TOOLS = [
   "dev_errors",
   "wait_for_rebuild",
   "check_url",
-  "run_tests",
+  "assay_check",
   "start_dev_server",
   "check_env",
   "unsaved_work",
@@ -132,9 +132,9 @@ export function projectNote(project: Pick<Project, "name" | "dir" | "devCommand"
     "",
     `This project runs under **dx**, a local dev dashboard the user watches while you work. Its tools are the MCP server \`dx\`; use them instead of raw shell commands, so each result is structured (failures with file and line, errors with their stack) and the user sees it too. The project's name in dx is \`${project.name}\`.`,
     "",
-    `- **Tests:** \`run_tests\` (${testWords}), not a bare test command. \`match\` reruns only what you're fixing; run them all before you finish.`,
+    `- **Tests and checks:** \`assay_check\` (check \`test\`: ${testWords}), not a bare test command; \`match\` reruns only what you're fixing, run them all before you finish. The same tool runs \`look\` (pages), \`attack\` (security), \`gremlins\` and \`try\` (a package upgrade). It needs Assay installed; if it isn't, the answer says where to get it, and if a person has to allow something it says which \`assay allow-run\` command.`,
     `- **The app:** \`start_dev_server\`${project.devCommand ? ` (it runs \`${project.devCommand}\`)` : ""}, then \`wait_for_rebuild\` after an edit, \`dev_errors\` for errors with file:line, \`check_url\` to try a page. Don't start the dev server in a shell: dx already runs it.`,
-    "- **After a change:** `dx_verify` does the loop in one call (waits for the rebuild, runs the changed tests, checks the page). `dx_status` says where things stand.",
+    "- **After a change:** `dx_verify` does the loop in one call (waits for the rebuild, checks the page, and runs the changed tests through Assay when it is installed). `dx_status` says where things stand.",
     "- Anything else the dashboard can do is `dx_actions` / `dx_do`; what could lose work or leave this computer asks the user first.",
     END,
     "",
@@ -278,7 +278,7 @@ export function preBashHook(stdin: string, projects?: Project[]): string {
   if (!project) return "";
   const text =
     kind === "test"
-      ? `This project runs under dx: use the run_tests tool (project "${project.name}") instead of a shell test command. It reads the framework's own report, so each failure comes back with file, line, expected and actual, and the user sees the run in the dx dashboard. match reruns only what you're fixing.`
+      ? `This project runs under dx: use the assay_check tool (project "${project.name}", check "test") instead of a shell test command. Assay reads the framework's own report, so each failure comes back with file, line, expected and actual, and the user sees the run in the dx dashboard. match reruns only what you're fixing.`
       : `This project runs under dx: use start_dev_server (project "${project.name}") instead of starting it in a shell, then wait_for_rebuild after edits and dev_errors for errors. dx already runs and watches the server, and the user sees its output in the dashboard.`;
   recordRun("claude-nudge", true, `${kind}: ${project.name}`, "hook", { project: project.name });
   return JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", additionalContext: text } });

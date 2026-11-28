@@ -2,6 +2,34 @@
 
 Notable changes to dx, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+Checking a project moves to Assay. dx keeps running and working on a project, hands each check to Assay when it is installed, and says where to get it when it isn't.
+
+### Added
+- **Checks by Assay**: a tab of the Stress test page with five cards: **Tests**, **Pages**, **Security**, **Click everything** and **Try an upgrade**, each run by [Assay](https://github.com/haithamexe/assay) and shown with what Assay answered. Without Assay it opens with an install card (the commands, each with Copy, and the link to https://github.com/haithamexe/assay). When Assay asks a person to allow something (`assay allow-run`), dx shows the exact command with a Copy button and never runs it.
+- **`dx assay`**: `dx assay test|look|attack|gremlins|try [project]`, with the flags of each check and `--json` for Assay's own answer.
+- **`assay_check`**: one MCP tool for the five checks. It replaces the seven tools below.
+- **A recording for Assay's attack**: dx writes a HAR of the methods and paths it recorded (never queries, headers or bodies) into its own temp folder for one run, so Assay knows the app's endpoints.
+- `GET /api/assay`, `POST /api/assay/run`, `GET /api/assay/job` and `POST /api/assay/job/stop`, and a **Checks by Assay** group in the actions catalog (`assay.status`, `assay.run`, `assay.job`, `assay.job-stop`).
+
+### Removed
+- **Running tests and coverage** (`dx test`, `run_tests`, the test panel on the Projects page): use `dx assay test` (`--coverage` for coverage), `assay_check` with `test`, or the Tests card.
+- **Visual diff**, with its speed and accessibility per commit (`dx visual`, `visual_diff`, the thumbnails and rings on the Git page, the **Visual diffs** setting and the `visualDiff` and `visualMobile` keys, `~/.dx/visual`): use `dx assay look` or the Pages card. Assay's `look` has no history of captures per commit.
+- **The Languages check of the pages** (`translation_check`, `dx chaos languages` without a value, `/api/chaos/locale`): the Pages check reports cut-off, spilling and untranslated text. The live **Pseudo text** and **Right to left** switches stay (`dx chaos languages <project> pseudo|rtl|both|off`).
+- **Attack my app** (`dx attack`, `security_check`): use `dx assay attack` or the Security card.
+- **Gremlins** (`dx chaos gremlins`, `run_gremlins`): use `dx assay gremlins` or the Click everything card.
+- **Behaviour diff** (`dx chaos diff`, `behaviour_diff`): use the Pages check over a range.
+- **Try an upgrade** (`dx try`, `try_upgrade`, the Dependencies page flow): use `dx assay try --package react --version 19` or the Try an upgrade card. **Try it** on a package of the Dependencies page now opens that card with the package and its newest version filled in.
+
+### Changed
+- **`dx_verify`** runs Assay's tests when Assay is installed: in the project's own folder, with your uncommitted work, only the tests related to your changes. That needs `assay allow-run --here` run by a person in the folder once; until then the verdict shows the command. Without Assay it says where to get it. **`dx_status`** reads the last Assay test run.
+- **The pull request's proof** reads Assay's runs (page checks, the security pass, click everything, an upgrade) and counts test runs through Assay. Records from before (`test`, `visual`, `gremlins`, `behaviour`, `attack`, `locale`, `upgrade`) are no longer read.
+- **Run tests** on the Projects page and the Health row start Assay's test check and open its card. Home still lists a failed test run, now an Assay one.
+- **The agent note** in `CLAUDE.local.md` and the hint a Claude Code session gets before a test command name `assay_check`. `dx runs` lists Assay's runs as `assay.test`, `assay.look`, `assay.attack`, `assay.gremlins` and `assay.try`.
+- `npm test` runs the suite through plainkit's `temp-run`: everything the tests put in the temp folder goes into one folder for the run, removed at the end. Before, every run left hundreds of folders behind.
+- The DevTools pipe, finding a browser, atomic writes, the home folder and stopping a process tree now come from **plainkit**, a small library with no dependencies that dx shares with Assay. It is `@haithamexe/plainkit` on npm (`^0.1.0`), so a release copies a version range, not a path. Nothing changes in how dx works. On Linux, dx now finds a browser through the PATH, snaps and vendor folders without calling `which`; an empty `DX_HOME` now counts as unset. The YAML reader for API specs (the API page's spec) comes from plainkit too, unchanged.
+
 ## 1.15.0 (2026-11-19)
 
 A switch that keeps dx's alerts out of the operating system's notifications, a steadier sheet around the page, and tests that no longer depend on a loaded machine's clock.

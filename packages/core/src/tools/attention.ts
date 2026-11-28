@@ -153,7 +153,7 @@ export function projectItems(f: ProjectFacts, now = Date.now()): AttentionItem[]
       title: `${plural(f.tests.failed, "test")} failed, ${ago(now - Date.parse(f.tests.at))}`,
       detail: f.tests.firstFailure ?? `${f.tests.passed} passed`,
       actions: [
-        { label: "Run it again", primary: true, post: { path: "/api/tests", body: { dir: f.dir } }, after: "tests" },
+        { label: "Run it again", primary: true, post: { path: "/api/assay/run", body: { dir: f.dir, check: "test" } }, after: "tests" },
         { label: "Open", go: route("overview", f.dir) },
       ],
     });
@@ -205,6 +205,6 @@ export function startedSteps(state: { projects: number; claudeConnected: boolean
     { label: state.projects ? `Projects found (${state.projects})` : "Find your projects", done: state.projects > 0, go: "#/health" },
     { label: "Claude connected to dx", done: state.claudeConnected, go: "#/health" },
     { label: "Run an app", done: state.ranAnApp, go: "#/projects" },
-    { label: "Run your tests through dx", done: state.ranTests, go: "#/projects" },
+    { label: "Run your tests with Assay", done: state.ranTests, go: "#/projects" },
   ];
 }

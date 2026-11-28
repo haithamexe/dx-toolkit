@@ -11,7 +11,7 @@ import { planPrepare } from "./prepare.js";
 import type { Project } from "./projects.js";
 import { readDataSchema } from "./seeddata.js";
 import { detectStack } from "./stacks.js";
-import { detectTestFramework } from "./tests.js";
+import { detectTestFramework } from "./testdetect.js";
 
 /**
  * The newcomer tour: a map of a project, made from its files and from what dx saw it do. What it

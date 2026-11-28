@@ -12,7 +12,7 @@ const home = fs.mkdtempSync(path.join(os.tmpdir(), "dx-cli-home-"));
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "dx-cli-projects-"));
 fs.writeFileSync(path.join(home, "config.json"), JSON.stringify({ projectsRoots: [root], editor: "code", autoConnectAi: false, localDomainsPort: 0 }));
 const bin = fileURLToPath(new URL("../index.js", import.meta.url));
-const env = { ...process.env, DX_HOME: home, NO_COLOR: "1" };
+const env: NodeJS.ProcessEnv = { ...process.env, DX_HOME: home, NO_COLOR: "1" };
 
 function dx(...args: string[]): { code: number; out: string; err: string } {
   const r = spawnSync(process.execPath, [bin, ...args], { env, encoding: "utf8", cwd: root, timeout: 120_000 });
@@ -41,7 +41,9 @@ test("--version and help", () => {
   assert.equal(dx("--version").out.trim(), pkg.version);
   const help = dx("help");
   assert.equal(help.code, 0);
-  for (const name of ["go", "clone", "resume", "status", "env", "https", "deps", "doctor", "test", "traffic", "db"]) assert.match(help.out, new RegExp(`^  ${name} `, "m"), name);
+  for (const name of ["go", "clone", "resume", "status", "env", "https", "deps", "doctor", "assay", "traffic", "db"]) assert.match(help.out, new RegExp(`^  ${name} `, "m"), name);
+  // The checks that moved to Assay have no command of dx's own any more.
+  for (const name of ["test", "visual", "attack", "try"]) assert.doesNotMatch(help.out, new RegExp(`^  ${name} `, "m"), name);
   assert.match(dx("help", "clone").out, /dx clone <git URL or owner\/repo>/);
 });
 
@@ -163,4 +165,61 @@ test("git shows the branch, staged and changed files, and the history as a graph
   assert.equal(json.graph.commits.length, 3);
   assert.equal(dx("git", "notes-app", "-n", "0").code, 2);
   assert.equal(dx("git", "no-such-project").code, 2);
+});
+
+test("dx assay hands a check to Assay, shows what it answered, and never allows anything for you", async () => {
+  const bad = dx("assay");
+  assert.notEqual(bad.code, 0);
+  assert.match(bad.err, /dx assay <test\|look\|attack\|gremlins\|try>/);
+  assert.match(dx("assay", "nonsense").err, /dx assay <test/);
+
+  const app = project("assay-app", { "test.js": "x" });
+  const log = path.join(root, "assay-calls.log");
+  const standIn = path.join(root, "assay-stand-in.js");
+  fs.writeFileSync(
+    standIn,
+    `const a = process.argv.slice(2);
+require("node:fs").appendFileSync(${JSON.stringify(log)}, JSON.stringify(a) + "\\n");
+if (a[0] === "try") { console.error("Trying an upgrade needs a person's yes: assay allow-run --network"); process.exit(1); }
+if (a[0] === "test") { console.log(JSON.stringify({ schema: "assay.test/1", name: "assay-app", ok: false, passed: 4, failed: 1, secs: 1, command: "npm test", where: "here", failures: [{ name: "adds up", file: "cart.test.js", line: 3, message: "expected 3, got 2" }] })); process.exit(1); }
+process.exit(0);
+`,
+  );
+  const calls = () => fs.readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l) as string[]);
+  try {
+    // Without Assay: where to get it, and nothing run.
+    env.ASSAY_BIN = path.join(root, "no-such-assay");
+    const none = dx("assay", "test", "assay-app");
+    assert.equal(none.code, 1, none.err);
+    assert.match(none.out, /Assay isn't installed/);
+    assert.match(none.out, /https:\/\/github\.com\//);
+    assert.ok(!fs.existsSync(log), "nothing was run");
+    dx("ui", "--stop");
+
+    // With Assay: a failing test run is shown and the exit code says it failed.
+    env.ASSAY_BIN = standIn;
+    const t = dx("assay", "test", "assay-app", "--match", "adds up", "--coverage");
+    assert.equal(t.code, 1, t.err + t.out);
+    assert.match(t.out, /assay-app: tests fail in the project's own folder \(4 passed, 1 failed/);
+    assert.match(t.out, /- adds up \(cart\.test\.js:3\): expected 3, got 2/);
+    assert.deepEqual(calls().at(-1), ["test", "--match", "adds up", "--coverage", "--here", "--repo", app, "--json"]);
+    const copy = dx("assay", "test", "assay-app", "--copy");
+    assert.ok(!calls().at(-1)!.includes("--here"), "--copy tests the committed copy");
+    assert.equal(copy.code, 1);
+
+    // What a person has to allow comes back as the command to run in a terminal; allow-run is never run.
+    const before = calls().length;
+    const tried = dx("assay", "try", "assay-app", "--package", "react", "--version", "19");
+    assert.equal(tried.code, 1, tried.err + tried.out);
+    assert.match(tried.out, /A person has to allow it, once, in a terminal: assay allow-run --network/);
+    assert.match(tried.err + tried.out, /Run that in a terminal/);
+    assert.ok(calls().slice(before).every((a) => a[0] === "try"), "only the check ran");
+
+    // A value that could be an option is refused before Assay is asked.
+    const refused = dx("assay", "look", "assay-app", "--range", "--output=x");
+    assert.notEqual(refused.code, 0);
+    assert.ok(calls().slice(before).length === 1, "Assay wasn't asked");
+  } finally {
+    dx("ui", "--stop");
+  }
 });

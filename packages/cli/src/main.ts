@@ -16,7 +16,7 @@ import { resumeCommand, statusCommand } from "./commands/resume.js";
 import { downCommand, upCommand } from "./commands/stack.js";
 import { httpsCommand } from "./commands/https.js";
 import { summaryCommand } from "./commands/summary.js";
-import { testCommand } from "./commands/test.js";
+import { assayCommand } from "./commands/assay.js";
 import { trafficCommand } from "./commands/traffic.js";
 import { activityCommand } from "./commands/activity.js";
 import { browserCommand, sitesCommand } from "./commands/browser.js";
@@ -28,12 +28,11 @@ import { updateCommand } from "./commands/update.js";
 import { uninstallCommand } from "./commands/uninstall.js";
 import { prepareCommand } from "./commands/prepare.js";
 import { chaosCommand } from "./commands/chaos.js";
-import { attackCommand, dataCommand, phoneCommand } from "./commands/data.js";
-import { proofCommand, queriesCommand, tourCommand, tryCommand } from "./commands/team.js";
+import { dataCommand, phoneCommand } from "./commands/data.js";
+import { proofCommand, queriesCommand, tourCommand } from "./commands/team.js";
 import { runCommand } from "./commands/run.js";
 import { bugCommand } from "./commands/bug.js";
 import { mockCommand } from "./commands/mock.js";
-import { visualCommand } from "./commands/visual.js";
 import { configCommand, doctorCommand, runsCommand } from "./commands/system.js";
 import { uiCommand } from "./commands/ui.js";
 import { floppyCommand } from "./commands/floppy.js";
@@ -60,7 +59,7 @@ const commands: Command[] = [
   summaryCommand,
   cleanCommand,
   depsCommand,
-  testCommand,
+  assayCommand,
   envCommand,
   dbCommand,
   logsCommand,
@@ -76,15 +75,12 @@ const commands: Command[] = [
   sitesCommand,
   terminalCommand,
   gitCommand,
-  visualCommand,
   chaosCommand,
-  attackCommand,
   dataCommand,
   queriesCommand,
   phoneCommand,
   tourCommand,
   proofCommand,
-  tryCommand,
   machineCommand,
   updateCommand,
   uninstallCommand,

@@ -2,6 +2,7 @@ import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { browserInstallFix, findBrowser as kitFindBrowser, type FoundBrowser } from "@haithamexe/plainkit/browser";
 import { dxPath } from "../config.js";
 import { applyEmulation, type Emulation } from "./emulation.js";
 
@@ -165,65 +166,12 @@ export function isLoopbackUrl(raw: string): boolean {
   }
 }
 
-export interface FoundBrowser {
-  name: string;
-  path: string;
-}
+export type { FoundBrowser } from "@haithamexe/plainkit/browser";
+export { browserInstallFix };
 
-/** The first Chromium-based browser installed here. DX_BROWSER points at another one. */
+/** The first Chromium-based browser installed here. DX_BROWSER (or CHROME_PATH) points at another one. */
 export function findBrowser(): FoundBrowser | undefined {
-  const override = process.env.DX_BROWSER || process.env.CHROME_PATH;
-  if (override && fs.existsSync(override)) return { name: path.basename(override), path: override };
-  for (const [name, file] of browserCandidates()) {
-    if (path.isAbsolute(file)) {
-      if (fs.existsSync(file)) return { name, path: file };
-    } else {
-      const r = spawnSync("which", [file], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
-      const found = r.status === 0 ? r.stdout.trim().split("\n")[0] : "";
-      if (found) return { name, path: found };
-    }
-  }
-  return undefined;
-}
-
-function browserCandidates(): [string, string][] {
-  if (process.platform === "win32") {
-    const roots = [process.env.PROGRAMFILES, process.env["PROGRAMFILES(X86)"], process.env.LOCALAPPDATA].filter(Boolean) as string[];
-    const rel: [string, string][] = [
-      ["Chrome", "Google\\Chrome\\Application\\chrome.exe"],
-      ["Edge", "Microsoft\\Edge\\Application\\msedge.exe"],
-      ["Brave", "BraveSoftware\\Brave-Browser\\Application\\brave.exe"],
-      ["Chromium", "Chromium\\Application\\chrome.exe"],
-    ];
-    return rel.flatMap(([name, r]) => roots.map((root) => [name, path.join(root, r)] as [string, string]));
-  }
-  if (process.platform === "darwin") {
-    const apps: [string, string][] = [
-      ["Chrome", "Google Chrome.app/Contents/MacOS/Google Chrome"],
-      ["Edge", "Microsoft Edge.app/Contents/MacOS/Microsoft Edge"],
-      ["Brave", "Brave Browser.app/Contents/MacOS/Brave Browser"],
-      ["Chromium", "Chromium.app/Contents/MacOS/Chromium"],
-    ];
-    return apps.flatMap(([name, a]) => [
-      [name, path.join("/Applications", a)] as [string, string],
-      [name, path.join(os.homedir(), "Applications", a)] as [string, string],
-    ]);
-  }
-  return [
-    ["Chrome", "google-chrome"],
-    ["Chrome", "google-chrome-stable"],
-    ["Chromium", "chromium"],
-    ["Chromium", "chromium-browser"],
-    ["Edge", "microsoft-edge"],
-    ["Brave", "brave-browser"],
-  ];
-}
-
-/** How to install a browser dx can use, for `dx doctor`. */
-export function browserInstallFix(): string {
-  if (process.platform === "win32") return "winget install Google.Chrome (Edge, which comes with Windows, works too)";
-  if (process.platform === "darwin") return "brew install --cask google-chrome";
-  return "sudo apt install -y chromium   (Fedora: sudo dnf install -y chromium; Arch: sudo pacman -S chromium)";
+  return kitFindBrowser({ env: ["DX_BROWSER", "CHROME_PATH"] });
 }
 
 const MAX_ITEMS = 40;

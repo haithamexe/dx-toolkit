@@ -20,7 +20,6 @@ import { clearDashboardInfo, dxVersion, writeDashboardInfo } from "./link.js";
 import { setShutdownHandler } from "./shutdown.js";
 import { stopDevJobs } from "./devtoolsapi.js";
 import { closeDxBrowser, dxBrowserOpen, setDxBrowserDashboardPort } from "./dxbrowser.js";
-import { startHeadWatch } from "./visual.js";
 
 /** The certificate for https://*.localhost when `dx https` turned it on and mkcert is still here. */
 async function localTls(config: DxConfig): Promise<TlsOptions | undefined> {
@@ -245,8 +244,6 @@ export async function startDashboard(options: DashboardOptions = {}): Promise<Da
     if (options.background && !anyDevServerRunning() && !dxBrowserOpen() && !listMockServers().length && Date.now() - lastActivity > idleMs) options.onIdle?.();
   }, Math.min(60_000, Math.max(1000, idleMs / 4)));
   idleTimer.unref();
-  // A commit made in a terminal under a dev server dx runs gets its visual diff too.
-  const stopHeadWatch = startHeadWatch();
   // .env files changed, staged or committed in any project: a warning, with a sound and the system's notification.
   const stopEnvWatch = startEnvWatch();
   const stopAgentWatch = startAgentWatch();
@@ -266,7 +263,6 @@ export async function startDashboard(options: DashboardOptions = {}): Promise<Da
       setShutdownHandler(undefined, shutdownHere);
       stopDevJobs();
       stopEvents();
-      stopHeadWatch();
       stopEnvWatch();
       stopAgentWatch();
       stopAutoSetup();

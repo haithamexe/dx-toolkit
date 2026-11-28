@@ -1,5 +1,6 @@
 import { trimJobs } from "./jobs.js";
 import { spawn } from "node:child_process";
+import { killTree as kitKillTree } from "@haithamexe/plainkit/process";
 import fs from "node:fs";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
@@ -127,13 +128,7 @@ function startJob(task: "build" | "test", dir: string): Job {
 
 /** The process and what it started: taskkill /T on Windows, the process group elsewhere. */
 function killTree(pid: number | undefined): void {
-  if (!pid) return;
-  try {
-    if (process.platform === "win32") spawn("taskkill", ["/pid", String(pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" }).unref();
-    else process.kill(-pid, "SIGTERM");
-  } catch {
-    // already gone
-  }
+  if (pid) kitKillTree(pid, { signal: "SIGTERM" });
 }
 
 /** Stops a build or test in progress (the dashboard is going away: nothing should rewrite dist under the next one). */

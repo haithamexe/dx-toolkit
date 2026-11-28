@@ -28,7 +28,7 @@ test("a project is set up for Claude: a note, allowed tools, a hint hook, none o
   assert.equal(claudeSetupState(p.dir).on, true);
 
   const note = fs.readFileSync(path.join(p.dir, "CLAUDE.local.md"), "utf8");
-  assert.ok(note.includes("run_tests") && note.includes("`todo-app`") && note.includes("vitest run") && note.includes("npm run dev"), "it names this project's own commands");
+  assert.ok(note.includes("assay_check") && note.includes("`todo-app`") && note.includes("vitest run") && note.includes("npm run dev"), "it names this project's own commands");
   const settings = JSON.parse(fs.readFileSync(path.join(p.dir, ".claude", "settings.local.json"), "utf8"));
   for (const t of DX_ALLOWED_TOOLS) assert.ok(settings.permissions.allow.includes(`mcp__dx__${t}`), t);
   assert.ok(!settings.permissions.allow.some((r: string) => /commit|do_risky|delete/.test(r)), "nothing risky is allowed");
@@ -85,7 +85,7 @@ test("the hook nudges for a test or dev command in a dx project, and says nothin
 
   const out = JSON.parse(call("npm test", p.dir));
   assert.equal(out.hookSpecificOutput.hookEventName, "PreToolUse");
-  assert.match(out.hookSpecificOutput.additionalContext, /run_tests tool \(project "todo-app"\)/);
+  assert.match(out.hookSpecificOutput.additionalContext, /assay_check tool \(project "todo-app", check "test"\)/);
   assert.equal(out.hookSpecificOutput.permissionDecision, undefined, "no decision: the command still asks as it would have");
   assert.match(JSON.parse(call("npm run dev", path.join(p.dir, "src"))).hookSpecificOutput.additionalContext, /start_dev_server/);
 

@@ -147,8 +147,6 @@ test("the page's clock goes in front of the recorder script; what the page notic
   assert.equal((await call("/api/chaos", { dir: app, locale: "</script>" })).status, 400);
   await api("/api/chaos", { dir: app, locale: null });
   assert.ok(!(await viaProxy("/__dx/node_modules/dx-recorder.js")).body.includes("__dxLocale"));
-  assert.equal((await call(`/api/chaos/locale/image?dir=${encodeURIComponent(app)}&name=${encodeURIComponent("../../x@rtl")}`)).status, 400);
-  assert.equal((await call(`/api/chaos/locale/image?dir=${encodeURIComponent(app)}&name=home@rtl`)).status, 404);
 
   const route ={ dir: app, project: "shop-website", port: 1, host: "shop-website.localhost" } as any;
   const got = acceptBrowserEvents(JSON.stringify({ visit: "v1", events: [{ type: "error", problem: "blank", text: "The page went blank" }, { type: "error", problem: "rm -rf", text: "x" }] }), route);
@@ -160,31 +158,7 @@ test("the chaos routes check what they're given", async () => {
   assert.equal((await call("/api/chaos", { dir: app, level: "apocalypse" })).status, 400);
   assert.equal((await call("/api/chaos", { dir: path.join(root, "nope"), on: true })).status, 404);
   assert.equal((await call(`/api/chaos?dir=${encodeURIComponent(path.join(os.tmpdir()))}`)).status, 404);
-  assert.equal((await call("/api/chaos/behaviour", { dir: app, commit: "--exec=evil" })).status, 400);
-  assert.equal((await call("/api/chaos/gremlins", { dir: app, path: "//elsewhere.example/x", actions: 5 })).status, 200, "accepted, then refused in the run");
-  for (let i = 0; i < 100; i++) {
-    const s = await api(`/api/chaos?dir=${encodeURIComponent(app)}`);
-    if (s.jobs.gremlins?.finishedAt) {
-      assert.equal(s.jobs.gremlins.phase, "failed");
-      assert.match(s.jobs.gremlins.error, /path on the project's own server/);
-      break;
-    }
-    await new Promise((r) => setTimeout(r, 100));
-  }
   assert.equal((await call("/api/chaos/job?id=nope")).status, 404);
   const g = await api(`/api/chaos/graveyard?dir=${encodeURIComponent(app)}&days=3`);
   assert.equal(g.days, 3);
-});
-
-test("gremlins: a headless browser clicks around and reports the error with the steps to it", { skip: !core.findBrowser() && "no Chrome, Edge or Chromium here" }, async () => {
-  let job = await api("/api/chaos/gremlins", { dir: app, actions: 6, seed: 7 });
-  for (let i = 0; i < 600 && !job.finishedAt; i++) {
-    await new Promise((r) => setTimeout(r, 200));
-    job = await api(`/api/chaos/job?id=${job.id}`);
-  }
-  assert.equal(job.phase, "done", job.error);
-  const boom = job.result.findings.find((f: { text: string }) => /boom clicked/.test(f.text));
-  assert.ok(boom, JSON.stringify(job.result.findings));
-  assert.ok(boom.steps.some((s: { click?: string }) => s.click === "#boom"), "the steps lead to it");
-  assert.equal(job.result.seed, 7);
 });

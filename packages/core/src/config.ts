@@ -1,4 +1,5 @@
 import { writeFileAtomic } from "./atomic.js";
+import { toolHome } from "@haithamexe/plainkit/fs";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -6,7 +7,7 @@ import path from "node:path";
 
 /** Everything dx stores lives in one folder: ~/.dx (override with the DX_HOME env var). */
 export function dxHome(): string {
-  return process.env.DX_HOME ?? path.join(os.homedir(), ".dx");
+  return toolHome("DX_HOME", ".dx");
 }
 
 export function dxPath(...parts: string[]): string {
@@ -53,11 +54,6 @@ export interface DxConfig {
    * tool it knows (vite, next, …), dx answers on the usual port and runs the server on another.
    */
   localhostRecording?: boolean;
-  /**
-   * After each commit, screenshot the pages you use most of a project whose dev server dx runs,
-   * and compare them with the commit before's (default true).
-   */
-  visualDiff?: boolean;
   /** Warn (a sound in the dashboard, and a notification from the system) when a project's .env file changes, is staged or is committed (default true). */
   envAlerts?: boolean;
   /** Warn when an AI agent is waiting for your reply, or stuck on one tool call (default true). */
@@ -72,8 +68,6 @@ export interface DxConfig {
    * and its tools' watches), `osOff` only the system's notifications. Both are on when not set.
    */
   projectAlerts?: Record<string, { off?: boolean; osOff?: boolean }>;
-  /** Also capture those pages at a phone's size, 390 × 844 (default false). */
-  visualMobile?: boolean;
   /** The terminal projects open in, by id (`dx terminal --list`); the first one found when unset. */
   terminal?: string;
   /** The coding agent CLI the AI buttons use, "claude" or "codex"; the first one installed when unset. */

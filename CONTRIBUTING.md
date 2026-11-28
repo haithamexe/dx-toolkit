@@ -35,7 +35,7 @@ Every tool lives once in `packages/core` and is reached from the dashboard (`pac
 
 The short version:
 
-- **`core` has no runtime dependencies.** Only Node's own modules.
+- **`core` has one runtime dependency: plainkit**, a small library with no dependencies that dx shares with Assay. Everything else is Node's own modules.
 - **ESM with `NodeNext`**: relative imports end in `.js`, even in `.ts` files.
 - **Tests** use `node:test`, live in `packages/<pkg>/src/__tests__/`, and never touch real data: set `DX_HOME` to a temp folder and build fixture projects in the system temp folder.
 - **Anything that changes something** calls `recordRun(...)`, so it shows up in `dx runs`.

@@ -1,5 +1,5 @@
 import { parseArgs } from "node:util";
-import { dataTarget, findProjects, listScenes, loadConfig, loadData, loadScene, makeScene, qrMatrix, readDataSchema, readProject, RECIPES, saveCurrentData, saveScene, scanProjects, sceneSlug, type AttackReport, type Project, type Recipe } from "@dx/core";
+import { dataTarget, findProjects, listScenes, loadConfig, loadData, loadScene, makeScene, qrMatrix, readDataSchema, readProject, RECIPES, saveCurrentData, saveScene, scanProjects, sceneSlug, type Project, type Recipe } from "@dx/core";
 import { ensureDashboard } from "@dx/web/link";
 import type { Command } from "../command.js";
 import { c, info, ok, table, UsageError } from "../ui.js";
@@ -60,41 +60,6 @@ export const dataCommand: Command = {
     if (!values.yes) throw new UsageError(`This replaces every row in ${schema.tables.length} tables of ${target.where ?? "the database"} with "${scene.name}" (what's there is saved first as a backup scene). Add --yes to go ahead.`);
     const r = await loadData(project, schema, scene, { source: "cli" });
     ok(`"${r.scene}" is in ${r.where}: ${r.rows} rows in ${(r.ms / 1000).toFixed(1)} s.${r.backup ? ` The old data is the scene "${r.backup}".` : ""}`);
-  },
-};
-
-export const attackCommand: Command = {
-  name: "attack",
-  summary: "A friendly security pass on your own app, on this computer: XSS, IDOR, CSRF, CORS, cookies, headers, stack traces, login limits",
-  usage: [
-    "dx attack <project> [--cookie \"sid=…\"] [--authorization \"Bearer …\"] [--read-only]",
-    "",
-    "Tries the requests and pages in the project's history against its dev server (which dx runs).",
-    "A session (from your browser's dev tools) lets it test signed-in calls; it's used for this run only.",
-    "It sends a few test records and wrong passwords to your development database, unless --read-only.",
-  ].join("\n"),
-  async run(argv) {
-    const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { cookie: { type: "string" }, authorization: { type: "string" }, "read-only": { type: "boolean" }, json: { type: "boolean" } } });
-    const project = resolve(positionals.join(" "));
-    const client = await ensureDashboard();
-    let job = await client.post<{ id: string; step: string; finishedAt?: string; error?: string; result?: AttackReport }>("/api/chaos/attack", { dir: project.dir, session: { cookie: values.cookie, authorization: values.authorization }, readOnly: values["read-only"] });
-    let said = "";
-    while (!job.finishedAt) {
-      if (job.step !== said) process.stderr.write(c.dim(`  ${job.step}\n`));
-      said = job.step;
-      await new Promise((r) => setTimeout(r, 1000));
-      job = await client.get(`/api/chaos/job?id=${job.id}`);
-    }
-    if (job.error) throw new Error(job.error);
-    const r = job.result!;
-    if (values.json) return console.log(JSON.stringify(r, null, 2));
-    console.log(c.dim(`${r.requests} requests. Tried: ${r.tried.join(", ")}.`));
-    if (r.skipped.length) console.log(c.dim(`Not tried: ${r.skipped.join("; ")}.`));
-    if (!r.findings.length) return ok("Nothing found.");
-    for (const f of r.findings) {
-      const mark = f.severity === "high" ? c.red("● serious") : f.severity === "medium" ? c.yellow("● worth fixing") : c.dim("● minor");
-      console.log(`\n${mark}  ${c.bold(f.title)}${f.where ? c.dim(`  ${f.where}`) : ""}\n  ${f.fix}\n  ${c.dim(f.proof)}`);
-    }
   },
 };
 

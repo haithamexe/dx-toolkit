@@ -51,8 +51,11 @@ import {
   findUnsavedWork,
   leaveNote,
   resumeInfo,
-  runTests,
   detectTestFramework,
+  assayStatus,
+  runAssay,
+  describeAssay,
+  ASSAY_URL,
   readRuns,
   queryDatabase,
   buildYearStory,
@@ -62,19 +65,15 @@ import {
   isProblem,
   parseSince,
   readActivity,
-  describeCapture,
-  describeVisualCommit,
-  listVisual,
-  visualImageFile,
   type ActivityEvent,
   type Replay,
   type DevError,
   type PageCheck,
   type Project,
 } from "@dx/core";
-import { dataTarget, listScenes, loadData, loadScene, makeScene, readDataSchema, saveScene, sceneSlug, type AttackReport, describeHealth, CHAOS_LEVELS, chaosReport, findGraveyard, loadChaos, probeEnv, setChaos, type BehaviourDiff, type GremlinRun } from "@dx/core";
+import { dataTarget, listScenes, loadData, loadScene, makeScene, readDataSchema, saveScene, sceneSlug, CHAOS_LEVELS, chaosReport, findGraveyard, loadChaos, probeEnv, setChaos } from "@dx/core";
 import { lastSiteChecks, listUrlProjects, loadMocks, projectSites, searchProject, type SearchMode } from "@dx/core";
-import { describeLocaleProblem, prProof, projectTour, queryLogState, queryReport, readActivity as readActivityLog, setQueryLog, tourMarkdown, type LocaleReport, type UpgradeReport } from "@dx/core";
+import { prProof, projectTour, queryLogState, queryReport, readActivity as readActivityLog, setQueryLog, tourMarkdown } from "@dx/core";
 import { ensureDashboard, findDashboard, type DashboardClient } from "@dx/web/link";
 import { ACTION_GROUPS, DX_ACTIONS, actionRequest, dxAction } from "@dx/web/actions";
 import { callRecord, recordCall, type CallResult } from "./calls.js";
@@ -87,7 +86,7 @@ const { version } = JSON.parse(readFileSync(new URL("../package.json", import.me
 const INSTRUCTIONS = [
   "dx runs the user's dev servers and watches them; the user sees the same servers, tests and errors in the dx dashboard.",
   "For a project dx knows (list_projects), prefer its tools to raw shell commands: start_dev_server, not `npm run dev` (dx already runs it, so don't start a second copy);",
-  "run_tests, not `npm test`, vitest, jest or pytest (failures come back with file, line, expected and actual);",
+  "assay_check, not `npm test`, vitest, jest or pytest (Assay runs the tests and answers with file, line, expected and actual; it also checks pages, security, random clicking and an upgrade, and must be installed: assay_check says where to get it);",
   "after an edit, dx_verify (waits for the rebuild, runs the tests related to your changes, checks the page: one verdict), or wait_for_rebuild and dev_errors;",
   "check_url to try a page or an API route; dx_status for where things stand (server, errors, last tests, unsaved work).",
   "Anything that could lose work or leave this computer (a commit, a delete, a push, .env values) goes through dx_do_risky, which asks the user first.",
@@ -1217,48 +1216,59 @@ server.registerTool(
   },
 );
 
-/** A test run as text: the totals, then each failure with where, why, and expected against actual. */
-function testSummary(project: Project, r: Awaited<ReturnType<typeof runTests>>): string {
-  const head = `${project.name}: ${r.passed} passed, ${r.failed} failed${r.skipped ? `, ${r.skipped} skipped` : ""} in ${(r.ms / 1000).toFixed(1)}s (${r.framework})`;
-  const parts = [r.ok ? `${head}. All tests pass.` : head];
-  for (const f of r.failures.slice(0, 30)) {
-    const where = f.file ? ` at ${f.file}${f.line ? `:${f.line}` : ""}` : "";
-    const ea = f.expected !== undefined || f.actual !== undefined ? `\n    expected: ${f.expected ?? "?"}\n    actual:   ${f.actual ?? "?"}` : "";
-    const stack = f.stack?.length ? `\n    ${f.stack.join("\n    ")}` : "";
-    parts.push(`- ${f.name}${where}\n    ${f.message.split("\n").slice(0, 8).join("\n    ")}${ea}${stack}`);
-  }
-  if (r.failures.length > 30) parts.push(`…and ${r.failures.length - 30} more.`);
-  if (r.coverage) {
-    const k = r.coverage;
-    parts.push(`Coverage: lines ${k.lines}%${k.statements !== undefined ? `, statements ${k.statements}%` : ""}${k.functions !== undefined ? `, functions ${k.functions}%` : ""}${k.branches !== undefined ? `, branches ${k.branches}%` : ""} across ${k.fileCount} files${k.note ? ` (${k.note})` : ""}.\nLeast covered:\n${k.files.filter((f) => f.lines < 100).slice(0, 8).map((f) => `  ${f.lines}% ${f.file}`).join("\n") || "  none: everything is fully covered"}`);
-  } else if (r.coverageNote) parts.push(`No coverage: ${r.coverageNote}`);
-  if (r.error || (!r.ok && !r.failures.length)) parts.push(`${r.error ?? "The command failed."}\nEnd of its output:\n${r.outputTail.join("\n")}`);
-  return parts.join("\n\n");
-}
-
 server.registerTool(
-  "run_tests",
+  "assay_check",
   {
-    title: "Run a project's tests",
+    title: "Run an Assay check on a project: tests, pages, security, random clicking, or trying an upgrade",
     description:
-      "Run a project's tests and get each failure with its test name, file and line, the message, and expected against actual, " +
-      "instead of the raw output. Reads vitest, jest, node:test, pytest and go test from their own reports; another test script is " +
-      "judged by its exit code, with the end of its output. Use match to rerun only the tests you're fixing, then run them all before you finish.",
+      "dx hands checking to Assay (installed separately). check: test (the project's own tests, each failure with file, line, expected and actual; " +
+      "in the project's folder unless copy), look (the pages in a real browser over a commit range), attack (a security pass on the running app), " +
+      "gremlins (random clicking, with the steps that broke it), try (one package at a new version, in a copy). What runs code, changes " +
+      "data or reaches the registry needs the person's own `assay allow-run`: the answer names it; you can't run it.",
     inputSchema: {
       project: z.string().describe("Project name, or part of it"),
-      match: z.string().optional().describe("Only tests whose name matches (vitest/jest -t, pytest -k, go -run, node --test-name-pattern)"),
-      files: z.array(z.string()).optional().describe("Only these test files, relative to the project (not for node:test scripts)"),
-      changed: z.boolean().optional().describe("Only tests related to uncommitted changes (vitest and jest)"),
-      coverage: z.boolean().optional().describe("Also measure how much of the code the tests run (vitest with a coverage provider, jest, node:test, pytest-cov, go): percentages and the files with the least"),
+      check: z.enum(["test", "look", "attack", "gremlins", "try"]),
+      match: z.string().max(200).optional().describe("test: only tests whose name matches"),
+      files: z.array(z.string().max(300)).max(40).optional().describe("test: only these test files, relative to the project"),
+      coverage: z.boolean().optional().describe("test: also how much of the code the tests run"),
+      copy: z.boolean().optional().describe("test: run the committed code in a clean copy instead of the project's folder"),
+      changed: z.boolean().optional().describe("test: only tests related to uncommitted changes (vitest and jest)"),
+      range: z.string().max(100).optional().describe("look: a commit or A..B (default: this branch)"),
+      pages: z.array(z.string().max(300)).max(8).optional().describe('look, attack, try: paths on the app, e.g. ["/", "/cart"]'),
+      actions: z.number().int().min(5).max(500).optional().describe("gremlins: how many things to do (default 40)"),
+      seed: z.number().int().min(0).optional().describe("gremlins: the same seed does the same things"),
+      package: z.string().max(214).optional().describe("try: a package the project depends on"),
+      version: z.string().max(60).optional().describe("try: a version (19, 19.1.0) or a tag (latest, next)"),
     },
-    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   },
-  async ({ project: name, match, files, changed, coverage }) => {
+  async ({ project: name, check, match, files, coverage, copy, changed, range, pages, actions, seed, package: pkg, version }) => {
     const project = pickProject(name);
     if (typeof project === "string") return failure(project);
-    const r = await runTests(project, { match, files, changed, coverage, source: "mcp" });
-    const result = text(testSummary(project, r));
-    return r.ok ? result : { ...result, isError: true };
+    const status = await assayStatus();
+    if (!status.installed) return failure(`Assay isn't installed, and dx hands this check to it. Get it at ${status.installUrl}. To install: ${status.install.join("; ")}.`);
+    try {
+      const client = await ensureDashboard();
+      const body = { dir: project.dir, check, match, files, coverage, here: copy ? false : undefined, changed, range, pages, actions, seed, package: pkg, version };
+      type Job = { id: string; finishedAt?: string; error?: string; result?: Awaited<ReturnType<typeof runAssay>> };
+      let job = await client.post<Job>("/api/assay/run", body);
+      const end = Date.now() + 25 * 60_000;
+      while (!job.finishedAt) {
+        if (Date.now() > end) {
+          await client.post("/api/assay/job/stop", { id: job.id }).catch(() => undefined);
+          return failure("It took too long and was stopped. The dashboard's Break it page, Assay tab, has what it got so far.");
+        }
+        await new Promise((r) => setTimeout(r, 1000));
+        job = await client.get<Job>(`/api/assay/job?id=${job.id}`);
+      }
+      if (job.error) return failure(job.error);
+      const r = job.result!;
+      const result = text(describeAssay(r));
+      const bad = !r.ok || (check === "test" && r.json?.ok !== true);
+      return bad ? { ...result, isError: true } : result;
+    } catch (err) {
+      return failure((err as Error).message);
+    }
   },
 );
 
@@ -1286,8 +1296,8 @@ server.registerTool(
       const errors = r.flatMap((x) => x.errors);
       parts.push(`Errors now (${errors.length}):\n${formatErrors(errors.slice(0, 5))}${errors.length > 5 ? `\n…and ${errors.length - 5} more (dev_errors lists them).` : ""}`);
     } else if (server) parts.push("No errors.");
-    const lastTests = readRuns(400).reverse().find((x) => x.tool === "test" && x.project === project.name);
-    parts.push(lastTests ? `Last tests: ${lastTests.detail?.replace(`${project.name}: `, "") ?? (lastTests.ok ? "passed" : "failed")} (${lastTests.ok ? "all passing" : "failing"}), ${lastTests.at}` : "Tests: none run through dx yet (run_tests).");
+    const lastTests = readRuns(400).reverse().find((x) => x.tool === "assay.test" && x.project === project.name);
+    parts.push(lastTests ? `Last tests: ${lastTests.detail?.replace(`${project.name}: `, "") ?? (lastTests.ok ? "passed" : "failed")} (${lastTests.ok ? "all passing" : "failing"}), ${lastTests.at}` : "Tests: none run through Assay yet (assay_check).");
     if (project.hasGit) {
       const [w] = await findUnsavedWork({ projects: [project] });
       const bits: string[] = [];
@@ -1306,9 +1316,9 @@ server.registerTool(
   {
     title: "Check a change in one call",
     description:
-      "After editing a project: waits for its dev server to rebuild, runs the tests related to your changes (all of them where the framework " +
+      "After editing a project: waits for its dev server to rebuild, runs the tests related to your changes through Assay when it is installed (all of them where the framework " +
       "can't tell), and, with a path, loads that page in a headless browser. One short verdict with only what failed. Use it instead of " +
-      "wait_for_rebuild, run_tests and check_url in a row.",
+      "wait_for_rebuild, assay_check and check_url in a row.",
     inputSchema: {
       project: z.string().describe("Project name, or part of it"),
       path: z.string().optional().describe("A page to load in a headless browser, e.g. /checkout"),
@@ -1339,10 +1349,13 @@ server.registerTool(
     } else notes.push("The dev server isn't running in dx (start_dev_server runs it), so the rebuild and the page weren't checked.");
     if (!skip_tests) {
       if (!detectTestFramework(project.dir)) notes.push("No tests found to run.");
+      else if (!(await assayStatus()).installed) notes.push(`Assay isn't installed, so the tests weren't run. Get it at ${ASSAY_URL}`);
       else {
-        const r = await runTests(project, { match, changed: true, source: "mcp" });
-        if (r.ok) fine.push(`${r.passed} test(s) pass (${r.framework})`);
-        else problems.push(testSummary(project, r));
+        // The project's own folder, with what you changed: Assay asks the person for that once (assay allow-run --here).
+        const r = await runAssay("test", { dir: project.dir, match, here: true, changed: true }, { source: "mcp", project: project.name });
+        if (r.needs) notes.push(`The tests weren't run. ${r.needs.why} A person has to allow it, once, in a terminal: ${r.needs.command}`);
+        else if (r.json?.ok === true) fine.push(`${r.json.passed} test(s) pass (${String(r.json.framework ?? "tests")})`);
+        else problems.push(describeAssay(r));
       }
     }
     if (path && client && server) {
@@ -1567,86 +1580,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
-  "visual_diff",
-  {
-    title: "Did a commit change how the app looks",
-    description:
-      "Did a commit change how the app looks? Screenshots of the most used pages per commit against the commit before's: which pages changed, the share of pixels, where (\"around the Checkout button\") and the diff image. dx captures after each commit made in the dashboard or when HEAD moves; capture: true takes one now (start_dev_server first).",
-    inputSchema: {
-      project: z.string().describe("Project name, or part of it"),
-      commit: z.string().regex(/^[0-9a-fA-F]{4,64}$/).optional().describe("A captured commit's hash; the newest capture when left out"),
-      capture: z.boolean().optional().describe("Capture HEAD now through the running dev server, then report"),
-    },
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-  },
-  async ({ project: name, commit, capture }) => {
-    const project = pickProject(name);
-    if (typeof project === "string") return failure(project);
-    if (capture) {
-      try {
-        const client = await ensureDashboard();
-        await client.post("/api/visual/capture", { dir: project.dir });
-        const end = Date.now() + 5 * 60_000;
-        let state: { capturing: boolean; last?: { ok: boolean; message: string } };
-        do {
-          await new Promise((r) => setTimeout(r, 1000));
-          state = await client.get(`/api/visual?dir=${encodeURIComponent(project.dir)}`);
-        } while (state.capturing && Date.now() < end);
-        if (state.last && !state.last.ok) return failure(`The capture failed: ${state.last.message}`);
-      } catch (err) {
-        return failure((err as Error).message);
-      }
-    }
-    const list = listVisual(project.dir);
-    const wanted = commit?.toLowerCase();
-    const e = wanted ? list.find((c) => c.commit.startsWith(wanted)) : list[0];
-    if (!e) {
-      return failure(
-        wanted
-          ? `${wanted} has no captures. Captured: ${list.slice(0, 10).map((c) => c.commit.slice(0, 7)).join(", ") || "none yet"}.`
-          : `No captures of ${project.name} yet. Start its dev server (start_dev_server), then call this with capture: true.`,
-      );
-    }
-    const lines = [
-      `${e.commit.slice(0, 7)} ${e.subject ?? ""}`.trim(),
-      `${describeVisualCommit(e)}${e.against ? ` (against ${e.against.slice(0, 7)})` : ""}. Captured ${new Date(e.at).toLocaleString()} from ${e.baseUrl ?? "the dev server"}.`,
-      ...e.captures.map((c) => `- ${c.path}${c.viewport === "mobile" ? " (phone)" : ""}: ${describeCapture(c)}${c.box ? ` [box x=${c.box.x} y=${c.box.y} ${c.box.width}×${c.box.height} of ${c.width}×${c.height}]` : ""}`),
-      ...describeHealth(e).map((x) => `- ${x}`),
-    ];
-    const content: ({ type: "text"; text: string } | { type: "image"; data: string; mimeType: string })[] = [{ type: "text", text: lines.join("\n") }];
-    // The diff images of the pages that changed most (at most two), else the first page as it looks.
-    const changed = e.captures.filter((c) => c.diff).sort((a, b) => (b.ratio ?? 0) - (a.ratio ?? 0)).slice(0, 2);
-    const images = changed.length ? changed.map((c) => [c.name, "diff"] as const) : e.captures.filter((c) => !c.error).slice(0, 1).map((c) => [c.name, "shot"] as const);
-    for (const [capName, kind] of images) {
-      try {
-        content.push({ type: "image", data: readFileSync(visualImageFile(project.dir, e.commit, capName, kind)).toString("base64"), mimeType: "image/png" });
-      } catch {
-        // the text says it all
-      }
-    }
-    return { content };
-  },
-);
-
 // ------------------------------------------------------------------ Chaos
-
-/** Starts a run in the dashboard (where the dev servers are) and waits for it to finish. */
-async function chaosJob<T>(url: string, body: Record<string, unknown>, maxMs: number): Promise<T> {
-  const client = await ensureDashboard();
-  let job = await client.post<{ id: string; finishedAt?: string; error?: string; result?: T }>(url, body);
-  const end = Date.now() + maxMs;
-  while (!job.finishedAt) {
-    if (Date.now() > end) {
-      await client.post("/api/chaos/job/stop", { id: job.id }).catch(() => undefined);
-      throw new Error("It took too long and was stopped. The dashboard's Chaos page has what it found so far.");
-    }
-    await new Promise((r) => setTimeout(r, 1000));
-    job = await client.get(`/api/chaos/job?id=${job.id}`);
-  }
-  if (job.error) throw new Error(job.error);
-  return job.result as T;
-}
 
 server.registerTool(
   "chaos_mode",
@@ -1694,71 +1628,9 @@ server.registerTool(
       `Since ${since.toISOString()}: ${r.calls} API calls, ${r.broken} broken on purpose${Object.keys(r.byFault).length ? ` (${Object.entries(r.byFault).map(([k, n]) => `${k} ×${n}`).join(", ")})` : ""}.`,
       ...(r.findings.length
         ? r.findings.slice(0, 30).map((f) => `- ${f.kind}: ${f.title}${f.detail ? ` (${f.detail.split("\n")[0].slice(0, 160)})` : ""}${f.after?.length ? `; after ${f.after.join(", ")}` : ""}`)
-        : [r.calls ? "Nothing broke." : "No calls yet: open the app at its .localhost address, or run run_gremlins."]),
+        : [r.calls ? "Nothing broke." : "No calls yet: open the app at its .localhost address, or run assay_check with check gremlins."]),
     ];
     return text(lines.join("\n"));
-  },
-);
-
-server.registerTool(
-  "run_gremlins",
-  {
-    title: "Let gremlins loose on the app: a headless browser that clicks, types and double-submits at random",
-    description:
-      "A headless browser goes through the app by itself: clicks, types nonsense, double-submits, goes back halfway (destructive-looking controls are skipped unless bold is true). Returns each problem (exceptions, console errors, 5xx, failed calls, blank pages) with the steps to reproduce it, in check_url's step format. Seeded; takes a few minutes; chaos_mode breaks its calls too.",
-    inputSchema: {
-      project: z.string().describe("Project name, or part of it"),
-      path: z.string().max(300).optional().describe("Where to start, a path on the app (default /)"),
-      actions: z.number().int().min(5).max(300).optional().describe("How many things to do (default 40)"),
-      seed: z.number().int().min(1).optional(),
-      phone: z.boolean().optional().describe("As a cheap phone on 3G"),
-      bold: z.boolean().optional().describe("Also click destructive-looking controls"),
-    },
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
-  },
-  async ({ project: name, path, actions, seed, phone, bold }) => {
-    const project = pickProject(name);
-    if (typeof project === "string") return failure(project);
-    try {
-      const run = await chaosJob<GremlinRun>("/api/chaos/gremlins", { dir: project.dir, path, actions, seed, phone, bold }, 10 * 60_000);
-      const lines = [`Gremlins #${run.seed} on ${run.url}: ${run.actions} actions, ${run.pages.length} page(s), ${Math.round(run.ms / 1000)} s.${run.skipped.length ? ` Left alone: ${run.skipped.slice(0, 8).join(", ")}.` : ""}`];
-      if (!run.findings.length) lines.push("No problems found.");
-      for (const f of run.findings) lines.push(`- ${f.kind}: ${f.text} (${f.step ? `after step ${f.step}` : "while the page loaded"}${f.count > 1 ? `, ${f.count} times` : ""})\n  steps: ${JSON.stringify(f.steps)}`);
-      return text(lines.join("\n"));
-    } catch (err) {
-      return failure((err as Error).message);
-    }
-  },
-);
-
-server.registerTool(
-  "behaviour_diff",
-  {
-    title: "Did a change alter how the app behaves: calls, errors and warnings against an earlier commit",
-    description:
-      "Did a change alter how the app behaves? Loads the same pages on the working copy and on an earlier commit and compares API calls (counts and answers), errors, warnings, status and title: \"GET /api/cart is called 3 times, was 1\". The commit defaults to HEAD when there are uncommitted changes, else the one before. A regression check nobody had to write.",
-    inputSchema: {
-      project: z.string().describe("Project name, or part of it"),
-      commit: z.string().regex(/^[0-9a-fA-F]{4,40}$/).optional(),
-      paths: z.array(z.string().max(300)).max(3).optional().describe("Paths to load, e.g. [\"/\", \"/cart\"]"),
-      visit: z.string().max(40).optional().describe("A visit id from the activity history: its clicks are replayed on both"),
-    },
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-  },
-  async ({ project: name, commit, paths, visit }) => {
-    const project = pickProject(name);
-    if (typeof project === "string") return failure(project);
-    try {
-      const r = await chaosJob<{ against: string; diffs: BehaviourDiff[] }>("/api/chaos/behaviour", { dir: project.dir, commit, paths, visit }, 15 * 60_000);
-      const lines = [`Working copy against ${r.against}:`];
-      for (const d of r.diffs) {
-        lines.push(`${d.path}: ${d.same ? "behaves the same" : `${d.changes.length} change(s)`}`);
-        for (const c of d.changes) lines.push(`- [${c.tone}] ${c.text}`);
-      }
-      return text(lines.join("\n"));
-    } catch (err) {
-      return failure((err as Error).message);
-    }
   },
 );
 
@@ -1818,33 +1690,6 @@ server.registerTool(
         ...part("Mocks nothing asked for", g.mocks),
       ].join("\n"),
     );
-  },
-);
-
-server.registerTool(
-  "security_check",
-  {
-    title: "A friendly security pass on the user's own app (XSS, IDOR, CSRF, CORS, cookies, headers, stack traces, login limits)",
-    description:
-      "A security pass on the user's own app, from its activity history, against its dev server on this computer: unescaped output (reflected and stored), signed-in calls that answer without a session, CORS, cookies, missing headers, stack traces and SQL errors, login limits. Each finding has the request, the fix and the route's file and line. Sends test records to the development database unless read_only is true.",
-    inputSchema: {
-      project: z.string().describe("Project name, or part of it"),
-      read_only: z.boolean().optional().describe("Skip the checks that change data"),
-    },
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
-  },
-  async ({ project: name, read_only }) => {
-    const project = pickProject(name);
-    if (typeof project === "string") return failure(project);
-    try {
-      const r = await chaosJob<AttackReport>("/api/chaos/attack", { dir: project.dir, readOnly: read_only === true }, 10 * 60_000);
-      const lines = [`${project.name}: ${r.requests} requests. Tried: ${r.tried.join(", ")}.`, ...(r.skipped.length ? [`Not tried: ${r.skipped.join("; ")}.`] : [])];
-      if (!r.findings.length) lines.push("Nothing found.");
-      for (const f of r.findings) lines.push(`- [${f.severity}] ${f.title}${f.where ? ` (${f.where})` : ""}\n  fix: ${f.fix}\n  proof: ${f.proof}`);
-      return text(lines.join("\n"));
-    } catch (err) {
-      return failure((err as Error).message);
-    }
   },
 );
 
@@ -1921,8 +1766,8 @@ server.registerTool(
     title: "How the current branch was tested, written for its pull request description",
     description:
       "The 'how was this tested' section for a pull request, from what dx recorded on the branch: the last test run, pages opened and API " +
-      "calls made, errors seen (and which still came after the last commit), visual, speed and accessibility changes on its commits, and " +
-      "dx's other checks (Gremlins, security, behaviour diffs, translations, upgrades). Markdown with dx's markers. Read-only: it doesn't " +
+      "calls made, errors seen (and which still came after the last commit), and the checks Assay ran (page checks, security, " +
+      "gremlins, upgrades). Markdown with dx's markers. Read-only: it doesn't " +
       "change the pull request (the user does that with dx proof --pr or the Git page).",
     inputSchema: { project: z.string().describe("Project name, or part of it") },
     annotations: { readOnlyHint: true, openWorldHint: false },
@@ -1932,43 +1777,6 @@ server.registerTool(
     if (typeof project === "string") return failure(project);
     try {
       return text((await prProof(project)).markdown);
-    } catch (err) {
-      return failure((err as Error).message);
-    }
-  },
-);
-
-server.registerTool(
-  "try_upgrade",
-  {
-    title: "Try upgrading one package in a throwaway copy, and report what breaks or changes",
-    description:
-      "Copies the project as it is now (uncommitted changes included) under ~/.dx/snapshots, installs package@version there, runs the " +
-      "type check, build and tests before and after, then compares the copy's pages with the project's own dev server: looks, calls, " +
-      "errors, speed, accessibility. The project's own folder and node_modules aren't touched. Takes minutes. Use it before upgrading a " +
-      "major version.",
-    inputSchema: {
-      project: z.string().describe("Project name, or part of it"),
-      package: z.string().describe("A package the project depends on, e.g. react"),
-      version: z.string().optional().describe("A version (19, 19.1.0) or a tag (latest, next); default latest"),
-    },
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
-  },
-  async ({ project: name, package: pkg, version }) => {
-    const project = pickProject(name);
-    if (typeof project === "string") return failure(project);
-    try {
-      const r = await chaosJob<UpgradeReport>("/api/upgrade", { dir: project.dir, name: pkg, version: version ?? "latest" }, 30 * 60_000);
-      const verdict = r.verdict === "breaks" ? "breaks something" : r.verdict === "changes" ? "changes how the app looks or behaves" : "nothing changed that dx can see";
-      const lines = [`${r.target.name} ${r.target.from ?? "?"} → ${r.target.to}: ${verdict}.`, ...r.summary.map((x) => `- ${x}`)];
-      for (const c of r.checks) {
-        const fresh = c.after?.errors.filter((e) => !(c.before?.errors ?? []).includes(e)) ?? [];
-        if (fresh.length) lines.push(`${c.name} errors:`, ...fresh.slice(0, 10).map((e) => `  ${e}`));
-        const failing = (c.after?.failing ?? []).filter((n) => !(c.before?.failing ?? []).includes(n));
-        if (failing.length) lines.push("Failing now:", ...failing.slice(0, 10).map((n) => `  ${n}`));
-      }
-      lines.push(`The copy is ${r.copy} (in ~/.dx/snapshots); the user can remove it from the Git page.`);
-      return text(lines.join("\n"));
     } catch (err) {
       return failure((err as Error).message);
     }
@@ -2005,36 +1813,6 @@ server.registerTool(
       if (r.note) lines.push(r.note);
       for (const f of r.findings) lines.push(`- [${f.kind}] ${f.text}${f.shape ? `\n  ${f.shape.slice(0, 300)}` : ""}`);
       for (const q of r.requests.slice(0, 15)) lines.push(`${q.method} ${q.path}: ${q.queries} queries, ${q.dbMs} ms in the database`);
-      return text(lines.join("\n"));
-    } catch (err) {
-      return failure((err as Error).message);
-    }
-  },
-);
-
-server.registerTool(
-  "translation_check",
-  {
-    title: "Check pages for other languages: text cut off by longer translations, right to left, and text not in the translation files",
-    description:
-      "Loads the project's pages on its own dev server three ways: as they are, with every text longer and accented (pseudo text, as " +
-      "German or Finnish run), and right to left. Reports text that's cut off or spills out of its box, and text that isn't in the " +
-      "project's translation files (so it would never be translated), with the file and line where it's written. Text from the app's own " +
-      "API answers is data, and left out.",
-    inputSchema: {
-      project: z.string().describe("Project name, or part of it"),
-      paths: z.array(z.string()).max(6).optional().describe("Pages to check; default the most visited"),
-    },
-    annotations: { readOnlyHint: true, openWorldHint: false },
-  },
-  async ({ project: name, paths }) => {
-    const project = pickProject(name);
-    if (typeof project === "string") return failure(project);
-    try {
-      const r = await chaosJob<LocaleReport>("/api/chaos/locale", { dir: project.dir, paths }, 10 * 60_000);
-      const lines = [`${r.pages.length} page(s); ${r.files.length ? `${r.files.length} translation file(s)${r.library ? ` (${r.library})` : ""}` : "no translation files"}; ${r.translated} texts translated, ${r.fromData} from data.`];
-      for (const p of r.pages.filter((x) => x.error)) lines.push(`${p.path}: ${p.error}`);
-      lines.push(...(r.problems.length ? r.problems.map((p) => `- ${describeLocaleProblem(p)}`) : ["Nothing found."]));
       return text(lines.join("\n"));
     } catch (err) {
       return failure((err as Error).message);
@@ -2204,11 +1982,11 @@ const PROMPTS: Record<string, ReturnType<typeof prompt>> = {
   fix_errors: prompt("Fix a project's errors", "Start it, read its errors, fix them, and check the pages.", (p) =>
     `Use dx to get ${p} working. Start its dev server (start_dev_server), read its errors (dev_errors), fix each one in the code, and after each edit wait for the rebuild (wait_for_rebuild) and confirm the error is gone. Then check its main pages with check_url using browser: true, and tell me what you changed and what still fails.`),
   ship_check: prompt("Check a project before shipping", "Unsaved work, tests, secrets, security and dependencies, then a verdict.", (p) =>
-    `Before I ship ${p}, check it with dx: what isn't backed up (unsaved_work), its tests (run_tests), committed secrets and .env values that matter (check_env), a security pass (security_check), and its dependencies (audit_dependencies). Don't change anything. Tell me what's safe, what isn't, and what to do first.`),
+    `Before I ship ${p}, check it with dx: what isn't backed up (unsaved_work), its tests (assay_check with check test), committed secrets and .env values that matter (check_env), a security pass (assay_check with check attack), and its dependencies (audit_dependencies). Don't change anything. Tell me what's safe, what isn't, and what to do first.`),
   understand_project: prompt("Understand a project", "Its pages, API and how it runs, from dx's own records.", (p) =>
     `Explain ${p} to me using dx: read its project_tour and api_map, and its recent activity (activity_log). Say what it is, how to run it, its pages and the API calls each makes, which calls its API spec doesn't have, and where I'd start reading the code.`),
   break_it: prompt("Break a project on purpose", "Chaos mode and gremlins, then a report of what broke.", (p) =>
-    `Find out how ${p} behaves when things go wrong, using dx: make sure its dev server runs, turn chaos mode on (chaos_mode), run gremlins (run_gremlins), read what broke, then turn chaos off. List each problem with the steps that cause it and the file to look at.`),
+    `Find out how ${p} behaves when things go wrong, using dx: make sure its dev server runs, turn chaos mode on (chaos_mode), run gremlins (assay_check with check gremlins), read what broke, then turn chaos off. List each problem with the steps that cause it and the file to look at.`),
   whats_running: prompt("What's running", "The agents and dev servers on this computer.", (p) =>
     `Using dx, tell me what is running on this computer around ${p}: the agents and subagents working (dx_do with agents.list), the dev servers dx runs (dev_servers), and what any agent is doing there. Keep it short.`),
 };

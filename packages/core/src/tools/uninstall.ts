@@ -358,8 +358,14 @@ export function startUninstall(options: { data: boolean; waitFor?: number; foreg
   const dist = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dx-uninstall-"));
   const core = path.join(tmp, "core");
-  fs.cpSync(dist, core, { recursive: true, filter: (src) => !/[\\/]__tests__([\\/]|$)/.test(src) && !src.endsWith(".map") && !src.endsWith(".d.ts") });
+  const keep = (src: string) => !/[\\/]__tests__([\\/]|$)/.test(src) && !src.endsWith(".map") && !src.endsWith(".d.ts") && !src.endsWith(".tsbuildinfo");
+  fs.cpSync(dist, core, { recursive: true, filter: keep });
   fs.writeFileSync(path.join(core, "package.json"), '{ "type": "module" }\n');
+  // core's one dependency (plainkit, with none of its own) goes beside it, where node looks for it.
+  const kit = path.dirname(path.dirname(fileURLToPath(import.meta.resolve("@haithamexe/plainkit"))));
+  const kitCopy = path.join(tmp, "node_modules", "@haithamexe", "plainkit");
+  fs.cpSync(path.join(kit, "dist"), path.join(kitCopy, "dist"), { recursive: true, filter: keep });
+  fs.copyFileSync(path.join(kit, "package.json"), path.join(kitCopy, "package.json"));
   const log = path.join(tmp, "uninstall.log");
   const args = [path.join(core, "uninstallRunner.js"), "--log", log, ...(options.data ? ["--data"] : []), ...(options.waitFor ? ["--wait", String(options.waitFor)] : []), "--from", options.from ?? "cli"];
   if (options.foreground) {

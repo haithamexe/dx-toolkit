@@ -157,7 +157,6 @@ const CONFIG_KEYS: Record<string, "boolean" | "number" | "string"> = {
   agentAlerts: "boolean",
   osNotifications: "boolean",
   localhostRecording: "boolean",
-  visualDiff: "boolean",
   activityDays: "number",
   activityMaxMB: "number",
 };
