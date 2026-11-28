@@ -2,6 +2,13 @@
 
 Notable changes to dx, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## 2.0.1 (2026-11-28)
+
+The first published 2.0: 2.0.0 was tagged, but its release run stopped at a test that only failed on Linux, so it never reached npm. Everything in 2.0.0 below is in this version.
+
+### Fixed
+- Finding the script an npm shim runs (how dx starts Assay when it is installed through npm on Windows) turned Windows separators into the running system's own, so it also works when the tests run on Linux and macOS.
+
 ## 2.0.0 (2026-11-28)
 
 Checking a project moves to Assay. dx keeps running and working on a project, hands each check to Assay when it is installed, and says where to get it when it isn't.
