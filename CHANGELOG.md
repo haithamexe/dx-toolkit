@@ -2,7 +2,7 @@
 
 Notable changes to dx, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 2.0.0 (2026-11-28)
 
 Checking a project moves to Assay. dx keeps running and working on a project, hands each check to Assay when it is installed, and says where to get it when it isn't.
 

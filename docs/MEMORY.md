@@ -24,7 +24,7 @@ What was decided while building dx, and why, so the next session doesn't relearn
   - clone-and-set-up, where you left off, unsaved work, `.env` and secrets checks, `dx deps --fix` (yarn and bun too);
   - a network log from the proxy, browser flows, read-only database queries, the year in review;
   - setting itself up with no configuration.
-- **Latest release**: 1.15.0 (a switch for the system's notifications, the sheet's gap as padding, steadier tests).
+- **Latest release**: 2.0.0 (checking moves to Assay: dx hands tests, page checks, security, random clicking and upgrade trials to it; seven commands and MCP tools are removed; plainkit comes from npm).
 - **This is a public, open-source repository.** Nothing personal goes in it: no real names, emails, usernames, machine paths or names of anyone's own projects. Examples use neutral names (`todo-app`, `shop-website`, `api-gateway`, `octocat`), paths use `~` or `/path/to/dx-toolkit`, and test fixtures are built in temp folders.
 
 ## Backlog
